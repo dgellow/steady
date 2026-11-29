@@ -302,3 +302,56 @@ Deno.test("server: clean spec → starts and accepts requests", async () => {
     },
   );
 });
+
+// ── Command line ────────────────────────────────────────────────────
+
+Deno.test("an unknown flag stops the CLI before the server starts", async () => {
+  const result = await runCli(["--reject-on-sdk-eror=false", "spec.yaml"], {
+    NO_COLOR: "1",
+  });
+  assertEquals(result.code, 1);
+  assertEquals(
+    result.stderr.trim(),
+    "ERROR: Unknown option --reject-on-sdk-eror. Did you mean --reject-on-sdk-error?",
+  );
+  assertEquals(result.stdout, "");
+});
+
+Deno.test("--version prints the version", async () => {
+  const { VERSION } = await import("../../src/version.ts");
+  const result = await runCli(["--version"]);
+  assertEquals(result.code, 0);
+  assertEquals(result.stdout.trim(), `steady ${VERSION}`);
+});
+
+/** The `--flags` a text mentions, without the `=<value>` part. */
+function flagsIn(text: string): Set<string> {
+  return new Set(
+    [...text.matchAll(/(?<![\w-])--[a-z][a-z-]*[a-z]/g)].map((m) => m[0]),
+  );
+}
+
+Deno.test("--help and the README name exactly the flags the CLI accepts", async () => {
+  const { LONG_FLAGS } = await import("../../src/cli/args.ts");
+  const help = (await runCli(["--help"], { NO_COLOR: "1" })).stdout;
+  const readme = await Deno.readTextFile("README.md");
+  const options = readme.slice(
+    readme.indexOf("### Options"),
+    readme.indexOf("### Query Parameter Serialization"),
+  );
+  // --verbose is an undocumented alias of --log-level.
+  const accepted = new Set(LONG_FLAGS.filter((f) => f !== "--verbose"));
+  for (const [where, text] of [["--help", help], ["README", options]]) {
+    const named = flagsIn(text ?? "");
+    assertEquals(
+      [...named].filter((f) => !accepted.has(f)).sort(),
+      [],
+      `${where} names flags the CLI does not accept`,
+    );
+    assertEquals(
+      [...accepted].filter((f) => !named.has(f)).sort(),
+      [],
+      `${where} does not name flags the CLI accepts`,
+    );
+  }
+});

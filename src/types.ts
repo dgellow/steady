@@ -174,13 +174,6 @@ export function isValidFormObjectFormat(
 
 export interface ValidatorConfig {
   /**
-   * Enable strict oneOf validation per JSON Schema semantics.
-   * When false (default), oneOf passes if ANY variant matches (union-like).
-   * When true, oneOf requires EXACTLY one variant to match.
-   */
-  strictOneOf?: boolean;
-
-  /**
    * How to parse array query parameters.
    * Default: 'auto' (read from OpenAPI spec)
    */

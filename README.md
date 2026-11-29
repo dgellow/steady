@@ -42,9 +42,6 @@ steady explain
 
 # Watch for spec changes
 steady -r api.yaml
-
-# Interactive mode with expandable request logs
-steady -i api.yaml
 ```
 
 ### Options
@@ -58,30 +55,38 @@ Commands:
   <spec>             Start mock server (default)
 
 Options:
-  -p, --port <port>       Override server port (default: from spec or 3000)
-  -r, --auto-reload       Restart on spec file changes
-  -i, --interactive       Interactive TUI with expandable logs
-  --log-level <level>     summary | details | full (default: summary)
-  --log-bodies            Show request/response bodies
-  --log=false             Disable request logging
-  --reject-on-sdk-error   Return 400 for SDK issues instead of mock response
-  --fail-on-ambiguous     Exit 1 if any ambiguous diagnostics found (CI mode)
-  --fail-on-warnings      Exit 1 if any warning-level diagnostics found (CI mode)
-  --no-color              Disable colored output (also respects NO_COLOR env)
-  -h, --help              Show help
+  -p, --port <port>        Override server port (default: from spec or 3000)
+  --host <host>            Bind to specific host (default: localhost)
+  -r, --auto-reload        Restart on spec file changes
+  --log-level <level>      summary | details | full (default: summary)
+  --log-format <format>    text | json | ci (default: text, ci when CI=true)
+  --log-bodies             Show request/response bodies in summary mode
+  -q, --quiet              Suppress per-request logging
+  --reject-on-sdk-error    Return 400 for SDK issues (default: true;
+                           --reject-on-sdk-error=false serves them)
+  --fail-on-ambiguous      Exit 1 if any ambiguous diagnostics found (CI mode)
+  --fail-on-warnings       Exit 1 if any warning-level diagnostics found (CI mode)
+  --no-color               Disable colored output (also respects NO_COLOR env)
+  -h, --help               Show help
+  --version                Show version number
 
 Validator Options:
-  --validator-strict-oneof             Require exactly one oneOf variant to match
-  --validator-query-array-format=<fmt> Array query param serialization (see below)
+  --validator-query-array-format=<fmt>  Array query param serialization (see below)
   --validator-query-object-format=<fmt> Object query param serialization (see below)
-  --validator-form-array-format=<fmt>  Array form field serialization (see below)
-  --validator-form-object-format=<fmt> Object form field serialization (see below)
+  --validator-form-array-format=<fmt>   Array form field serialization (see below)
+  --validator-form-object-format=<fmt>  Object form field serialization (see below)
 
 Generator Options:
   --generator-array-size=<n>   Exact size for all generated arrays
   --generator-array-min=<n>    Minimum array size (default: 1)
   --generator-array-max=<n>    Maximum array size (default: 1)
   --generator-seed=<n>         Seed for deterministic generation (-1 for random)
+
+Streaming Options:
+  --stream-count=<n>           Number of items to stream (default: 5, max: 1000)
+  --stream-interval=<n>        Interval between items in ms (default: 100)
+
+An unknown option or an invalid value stops steady with an error that names it.
 ```
 
 ### Query Parameter Serialization
@@ -197,31 +202,33 @@ Requests are validated against:
 - **Cookies** - required cookies, schema validation
 - **Request body** - JSON Schema validation, content-type check
 
-By default, validation issues are reported in `X-Steady-*` response headers
-while still returning mock responses. Use `--reject-on-sdk-error` to return 400
-for SDK issues (structural validation failures) instead.
+By default, a request with an SDK issue (a structural validation failure) gets
+400 with the diagnostics in its body. Other findings (content notes, ambiguous
+cases, spec issues) are reported in `X-Steady-*` response headers on the mock
+response. `--reject-on-sdk-error=false` serves the mock response for SDK issues
+too, with the diagnostics in the headers.
 
 ### Request Headers
 
 Override server behavior for individual requests:
 
-| Header                         | Description                                          |
-| ------------------------------ | ---------------------------------------------------- |
-| `X-Steady-Reject-On-Error`     | `true` to return 400 for SDK issues on this request  |
-| `X-Steady-Query-Array-Format`  | Override array query param serialization format      |
-| `X-Steady-Query-Object-Format` | Override object query param serialization format     |
-| `X-Steady-Form-Array-Format`   | Override array form field serialization format       |
-| `X-Steady-Form-Object-Format`  | Override object form field serialization format      |
-| `X-Steady-Array-Size`          | Override array size (sets both min and max)          |
-| `X-Steady-Array-Min`           | Override minimum array size                          |
-| `X-Steady-Array-Max`           | Override maximum array size                          |
-| `X-Steady-Seed`                | Override random seed (`-1` for non-deterministic)    |
-| `X-Steady-Stream-Count`        | Number of items to stream (default: 5)               |
-| `X-Steady-Stream-Interval-Ms`  | Interval between streamed items in ms (default: 100) |
+| Header                         | Description                                                                                     |
+| ------------------------------ | ----------------------------------------------------------------------------------------------- |
+| `X-Steady-Reject-On-Error`     | `false` to serve SDK issues on this request (`true` to reject them when the server serves them) |
+| `X-Steady-Query-Array-Format`  | Override array query param serialization format                                                 |
+| `X-Steady-Query-Object-Format` | Override object query param serialization format                                                |
+| `X-Steady-Form-Array-Format`   | Override array form field serialization format                                                  |
+| `X-Steady-Form-Object-Format`  | Override object form field serialization format                                                 |
+| `X-Steady-Array-Size`          | Override array size (sets both min and max)                                                     |
+| `X-Steady-Array-Min`           | Override minimum array size                                                                     |
+| `X-Steady-Array-Max`           | Override maximum array size                                                                     |
+| `X-Steady-Seed`                | Override random seed (`-1` for non-deterministic)                                               |
+| `X-Steady-Stream-Count`        | Number of items to stream (default: 5)                                                          |
+| `X-Steady-Stream-Interval-Ms`  | Interval between streamed items in ms (default: 100)                                            |
 
 ```bash
-# Reject SDK issues for this request
-curl -H "X-Steady-Reject-On-Error: true" http://localhost:3000/users
+# Serve this request even when it has SDK issues
+curl -H "X-Steady-Reject-On-Error: false" http://localhost:3000/users
 
 # Request 50 items in arrays
 curl -H "X-Steady-Array-Size: 50" http://localhost:3000/users

@@ -1,21 +1,10 @@
-import { parseArgs } from "@std/cli/parse-args";
 import {
   ParseError,
   parseSpecFromFile,
   SpecValidationError,
   SteadyError,
 } from "@steady/openapi";
-import type { LogLevel } from "../src/logging/mod.ts";
-import {
-  DEFAULT_PORT,
-  type QueryArrayFormat,
-  type QueryObjectFormat,
-  type ServerConfig,
-  type StreamingConfig,
-  VALID_ARRAY_FORMATS,
-  VALID_OBJECT_FORMATS,
-  VERSION,
-} from "../src/types.ts";
+import { DEFAULT_PORT, type ServerConfig, VERSION } from "../src/types.ts";
 import { analyzeSpec } from "../src/engine/spec-analyzer.ts";
 import type { Diagnostic } from "../src/diagnostic.ts";
 import { getCode } from "../src/codes/registry.ts";
@@ -26,42 +15,11 @@ import {
   formatExplainHint,
 } from "../src/logging/format-diagnostic.ts";
 import { PipelineTimer } from "../src/timing.ts";
-
-type LogFormat = "text" | "json" | "ci";
-
-function isLogLevel(value: string): value is LogLevel {
-  return value === "summary" || value === "details" || value === "full";
-}
-
-function isLogFormat(value: string): value is LogFormat {
-  return value === "text" || value === "json" || value === "ci";
-}
+import { readCommandLine, type ServeOptions } from "../src/cli/args.ts";
 
 /** Options shared between startServer and startWithWatch. */
-interface ServerOptions {
-  logLevel: LogLevel;
-  logFormat: LogFormat;
-  logBodies: boolean;
-  quiet: boolean;
-  rejectOnSdkError: boolean;
-  portOverride?: number;
-  host?: string;
+interface ServerOptions extends ServeOptions {
   color: boolean;
-  failOnAmbiguous?: boolean;
-  failOnWarnings?: boolean;
-  validator?: {
-    strictOneOf?: boolean;
-    queryArrayFormat?: QueryArrayFormat;
-    queryObjectFormat?: QueryObjectFormat;
-    formArrayFormat?: QueryArrayFormat;
-    formObjectFormat?: QueryObjectFormat;
-  };
-  generator?: {
-    arrayMin?: number;
-    arrayMax?: number;
-    seed?: number;
-  };
-  streaming?: StreamingConfig;
 }
 
 /** Signals that spec analysis found fatal issues (unresolvable). */
@@ -105,53 +63,13 @@ function errorToDiagnostics(
   }];
 }
 
-export async function main() {
-  const args = parseArgs(Deno.args, {
-    boolean: [
-      "help",
-      "version",
-      "auto-reload",
-      "log-bodies",
-      "quiet",
-      "reject-on-sdk-error",
-      "validator-strict-oneof",
-      "no-color",
-      "fail-on-ambiguous",
-      "fail-on-warnings",
-    ],
-    string: [
-      "port",
-      "host",
-      "log-level",
-      "log-format",
-      "validator-query-array-format",
-      "validator-query-object-format",
-      "validator-form-array-format",
-      "validator-form-object-format",
-      "generator-array-size",
-      "generator-array-min",
-      "generator-array-max",
-      "generator-seed",
-      "stream-count",
-      "stream-interval",
-    ],
-    alias: {
-      h: "help",
-      r: "auto-reload",
-      p: "port",
-      q: "quiet",
-      v: "log-level",
-      verbose: "log-level",
-    },
-    default: {
-      "log-level": "summary",
-      "log-format": "text",
-      "reject-on-sdk-error": true,
-    },
+export async function main(): Promise<void> {
+  const commandLine = readCommandLine(Deno.args, {
+    ci: Deno.env.get("CI") === "true",
   });
 
-  // Resolve color: --no-color flag or NO_COLOR env force off, otherwise TTY detection
-  const useColor = args["no-color"]
+  // Color: --no-color or NO_COLOR force it off; otherwise a terminal has it.
+  const useColor = commandLine.noColor
     ? false
     : Deno.env.get("NO_COLOR") !== undefined
     ? false
@@ -162,199 +80,36 @@ export async function main() {
     return `${colorize("ERROR:", colors.bold + colors.red, useColor)} ${msg}`;
   }
 
-  if (args.version) {
-    console.log(`steady ${VERSION}`);
-    Deno.exit(0);
-  }
-
-  if (args.help || args._.length === 0) {
-    printHelp(useColor);
-    Deno.exit(0);
-  }
-
-  // Check for subcommands
-  const firstArg = String(args._[0]);
-  if (firstArg === "validate") {
-    await validateCommand(args._.slice(1).map(String), useColor);
-    return;
-  }
-
-  if (firstArg === "explain") {
-    const { explainCommand } = await import("../src/codes/explain.ts");
-    explainCommand(args._.slice(1).map(String), useColor);
-    return;
-  }
-
-  // Parse options
-  const specPath = firstArg;
-  // Map "debug" to "full" for undocumented -v debug alias
-  const rawLogLevel = args["log-level"] === "debug"
-    ? "full"
-    : args["log-level"];
-  if (!isLogLevel(rawLogLevel)) {
-    console.error(cliError(`Invalid --log-level: ${rawLogLevel}`));
-    console.error(`Valid values: summary, details, full`);
-    Deno.exit(1);
-  }
-  const logLevel: LogLevel = rawLogLevel;
-
-  // Auto-detect CI: when CI=true env is set and user did NOT explicitly pass --log-format,
-  // default to "ci". Check raw args to distinguish explicit --log-format text from the default.
-  const rawHasLogFormat = Deno.args.some((a) =>
-    a === "--log-format" || a.startsWith("--log-format=")
-  );
-  const rawLogFormat = !rawHasLogFormat && Deno.env.get("CI") === "true"
-    ? "ci"
-    : args["log-format"];
-  if (!isLogFormat(rawLogFormat)) {
-    console.error(cliError(`Invalid --log-format: ${rawLogFormat}`));
-    console.error(`Valid values: text, json, ci`);
-    Deno.exit(1);
-  }
-  const logFormat: LogFormat = rawLogFormat;
-  const portOverride = args.port ? parseInt(args.port, 10) : undefined;
-
-  // Determine reject-on-sdk-error (default: true)
-  const rejectOnSdkError = args["reject-on-sdk-error"];
-
-  // Validate query format args
-  const queryArrayFormat = args["validator-query-array-format"] as
-    | QueryArrayFormat
-    | undefined;
-  const queryObjectFormat = args["validator-query-object-format"] as
-    | QueryObjectFormat
-    | undefined;
-
-  if (
-    queryArrayFormat &&
-    !VALID_ARRAY_FORMATS.includes(queryArrayFormat)
-  ) {
-    console.error(
-      cliError(`Invalid --validator-query-array-format: ${queryArrayFormat}`),
-    );
-    console.error(`Valid values: ${VALID_ARRAY_FORMATS.join(", ")}`);
+  if (!commandLine.ok) {
+    for (const error of commandLine.errors) console.error(cliError(error));
     Deno.exit(1);
   }
 
-  if (
-    queryObjectFormat &&
-    !VALID_OBJECT_FORMATS.includes(queryObjectFormat)
-  ) {
-    console.error(
-      cliError(`Invalid --validator-query-object-format: ${queryObjectFormat}`),
-    );
-    console.error(`Valid values: ${VALID_OBJECT_FORMATS.join(", ")}`);
-    Deno.exit(1);
+  const { command } = commandLine;
+  switch (command.kind) {
+    case "version":
+      console.log(`steady ${VERSION}`);
+      return Deno.exit(0);
+    case "help":
+      printHelp(useColor);
+      return Deno.exit(0);
+    case "validate":
+      await validateCommand(command.args, useColor);
+      return;
+    case "explain": {
+      const { explainCommand } = await import("../src/codes/explain.ts");
+      explainCommand(command.args, useColor);
+      return;
+    }
+    case "serve":
+      break;
   }
 
-  // Validate form format args
-  const formArrayFormat = args["validator-form-array-format"] as
-    | QueryArrayFormat
-    | undefined;
-  const formObjectFormat = args["validator-form-object-format"] as
-    | QueryObjectFormat
-    | undefined;
-
-  if (
-    formArrayFormat &&
-    !VALID_ARRAY_FORMATS.includes(formArrayFormat)
-  ) {
-    console.error(
-      cliError(`Invalid --validator-form-array-format: ${formArrayFormat}`),
-    );
-    console.error(`Valid values: ${VALID_ARRAY_FORMATS.join(", ")}`);
-    Deno.exit(1);
-  }
-
-  if (
-    formObjectFormat &&
-    !VALID_OBJECT_FORMATS.includes(formObjectFormat)
-  ) {
-    console.error(
-      cliError(`Invalid --validator-form-object-format: ${formObjectFormat}`),
-    );
-    console.error(`Valid values: ${VALID_OBJECT_FORMATS.join(", ")}`);
-    Deno.exit(1);
-  }
-
-  // Parse generator options
-  const generatorArraySize = args["generator-array-size"]
-    ? parseInt(args["generator-array-size"], 10)
-    : undefined;
-  const generatorArrayMin = args["generator-array-min"]
-    ? parseInt(args["generator-array-min"], 10)
-    : undefined;
-  const generatorArrayMax = args["generator-array-max"]
-    ? parseInt(args["generator-array-max"], 10)
-    : undefined;
-  const generatorSeed = args["generator-seed"]
-    ? parseInt(args["generator-seed"], 10)
-    : undefined;
-
-  // If array-size is set, it overrides both min and max
-  const effectiveArrayMin = generatorArraySize ?? generatorArrayMin;
-  const effectiveArrayMax = generatorArraySize ?? generatorArrayMax;
-
-  // Parse streaming options
-  const streamCount = args["stream-count"]
-    ? parseInt(args["stream-count"], 10)
-    : undefined;
-  const streamInterval = args["stream-interval"]
-    ? parseInt(args["stream-interval"], 10)
-    : undefined;
-
-  // Validate streaming options
-  if (
-    streamCount !== undefined &&
-    (isNaN(streamCount) || streamCount < 1 || streamCount > 1000)
-  ) {
-    console.error(
-      cliError("Invalid --stream-count: must be between 1 and 1000"),
-    );
-    Deno.exit(1);
-  }
-
-  if (
-    streamInterval !== undefined &&
-    (isNaN(streamInterval) || streamInterval < 0 || streamInterval > 10000)
-  ) {
-    console.error(
-      cliError("Invalid --stream-interval: must be between 0 and 10000"),
-    );
-    Deno.exit(1);
-  }
-
-  const options = {
-    logLevel,
-    logFormat,
-    logBodies: args["log-bodies"],
-    quiet: args.quiet,
-    rejectOnSdkError,
-    portOverride,
-    host: args.host,
-    color: useColor,
-    failOnAmbiguous: args["fail-on-ambiguous"],
-    failOnWarnings: args["fail-on-warnings"],
-    validator: {
-      strictOneOf: args["validator-strict-oneof"],
-      queryArrayFormat,
-      queryObjectFormat,
-      formArrayFormat,
-      formObjectFormat,
-    },
-    generator: {
-      arrayMin: effectiveArrayMin,
-      arrayMax: effectiveArrayMax,
-      seed: generatorSeed,
-    },
-    streaming: {
-      count: streamCount,
-      interval: streamInterval,
-    },
-  };
+  const { specPath } = command;
+  const options: ServerOptions = { ...command.options, color: useColor };
 
   try {
-    if (args["auto-reload"]) {
+    if (command.autoReload) {
       console.log(
         `${
           colorize("Auto-reload enabled", colors.bold, useColor)
@@ -657,9 +412,6 @@ Options:
   --version                Show version number
 
 Validator Options:
-  --validator-strict-oneof   Require exactly one oneOf variant to match (strict JSON Schema)
-                             Default: false (union-like, any variant matching is OK)
-
   --validator-query-array-format=<format>
                              How array query params are serialized. Maps to OpenAPI style/explode:
                              - auto: read from OpenAPI spec's style/explode (default)
@@ -712,7 +464,7 @@ Streaming Options:
   --stream-interval=<n>        Interval between items in ms (default: 100)
 
 Request Headers (per-request overrides):
-  X-Steady-Reject-On-Error: true  Return 400 for SDK issues on this request
+  X-Steady-Reject-On-Error: false Serve this request even with SDK issues
   X-Steady-Query-Array-Format     Override array query format for this request
   X-Steady-Query-Object-Format    Override object query format for this request
   X-Steady-Form-Array-Format      Override array form format for this request
