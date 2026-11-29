@@ -57,6 +57,15 @@ export {
   isObjectSchema,
 } from "./schema-utils.ts";
 
+// What each keyword holds, and the traversal that follows it
+export { type Keyword, KEYWORDS, type ValueRule } from "./schema-keywords.ts";
+export {
+  isSchemaNode,
+  type SchemaNode,
+  type SchemaVisitor,
+  walkSchema,
+} from "./schema-walk.ts";
+
 // Shape of parsed schemas: the boundary between parsed JSON and `Schema`
 export {
   describeJsonType,
