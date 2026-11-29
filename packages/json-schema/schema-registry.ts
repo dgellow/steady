@@ -735,31 +735,67 @@ export class RegistryResponseGenerator {
   private generateArray(schema: Schema, base: string): unknown[] {
     // The generator options give the size; the schema's bounds limit it.
     // Where they exclude every size the options allow, the schema wins.
-    const length = this.sizeWithin(
+    let length = this.sizeWithin(
       [this.arrayMin, this.arrayMax],
       schema.minItems,
       schema.maxItems,
     );
 
+    // The items after prefixItems are those of `items`, else of
+    // `unevaluatedItems`. When neither says, the array is not made longer
+    // than prefixItems and minItems require: an item would say nothing.
+    const prefix = schema.prefixItems ?? [];
+    const declared = schema.items !== undefined && !Array.isArray(schema.items)
+      ? schema.items
+      : schema.unevaluatedItems;
+    if (declared === false) length = Math.min(length, prefix.length);
+    if (declared === undefined) {
+      length = Math.min(length, Math.max(prefix.length, schema.minItems ?? 0));
+    }
+    const rest: Schema | boolean = declared ?? {};
+
+    // contains: the first minContains items after the prefix match it,
+    // generated from it and the schema of their position together. The
+    // other items may match too, so maxContains is not guaranteed.
+    const contains = schema.contains;
+    const matching = contains === undefined ? 0 : schema.minContains ?? 1;
+    if (matching > 0 && declared !== false) {
+      length = Math.max(length, prefix.length + matching);
+      if (schema.maxItems !== undefined) {
+        length = Math.min(length, schema.maxItems);
+      }
+    }
+
     const array: unknown[] = [];
-
-    // Generate prefix items first
-    if (schema.prefixItems) {
-      for (let i = 0; i < schema.prefixItems.length && i < length; i++) {
-        const item = schema.prefixItems[i];
-        if (item === undefined) continue;
-        array.push(this.generateValue(item, base));
-      }
+    for (let i = 0; i < length; i++) {
+      const item = i < prefix.length ? prefix[i] : rest;
+      if (item === undefined) continue;
+      const matches = contains !== undefined && i >= prefix.length &&
+        i < prefix.length + matching;
+      array.push(
+        matches
+          ? this.generateMatching(item, contains, base)
+          : this.generateValue(item, base),
+      );
     }
-
-    // Generate remaining items
-    if (schema.items && !Array.isArray(schema.items) && array.length < length) {
-      for (let i = array.length; i < length; i++) {
-        array.push(this.generateValue(schema.items, base));
-      }
-    }
-
     return array;
+  }
+
+  /**
+   * A value of `schema` that also matches `contains`: the two merged as
+   * the members of an allOf are, `contains` last, so where they disagree
+   * the value matches `contains`.
+   */
+  private generateMatching(
+    schema: Schema | boolean,
+    contains: Schema | boolean,
+    base: string,
+  ): unknown {
+    if (typeof contains === "boolean") return this.generateValue(schema, base);
+    const merged: Schema = {};
+    this.mergeAllOfInto(merged, [schema, contains], 0, base);
+    const { allOf: _, ...mergedWithoutAllOf } = merged;
+    return this.generateValue(mergedWithoutAllOf, base);
   }
 
   private generateObject(
@@ -769,10 +805,23 @@ export class RegistryResponseGenerator {
     const obj: Record<string, unknown> = {};
     const props = effectiveProperties(schema) ?? {};
 
-    for (const name of effectiveRequired(schema)) {
+    // Required properties, then those dependentRequired requires of the
+    // properties generated, until none is missing. Like required, a name
+    // `properties` does not declare is not made up.
+    const pending = effectiveRequired(schema);
+    for (
+      let name = pending.shift();
+      name !== undefined;
+      name = pending.shift()
+    ) {
+      if (Object.hasOwn(obj, name)) continue;
       const propSchema = getOwn(props, name);
-      if (!propSchema) continue;
+      if (propSchema === undefined) continue;
       obj[name] = this.generateValue(propSchema, base);
+      const dependents = schema.dependentRequired
+        ? getOwn(schema.dependentRequired, name)
+        : undefined;
+      if (dependents !== undefined) pending.push(...dependents);
     }
 
     // FIXME: Revisit optional property generation strategy. Optional
