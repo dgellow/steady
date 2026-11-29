@@ -8,11 +8,7 @@ import type {
   Schema,
   SchemaRegistry,
 } from "@steady/json-schema";
-import {
-  formatFragmentPointer,
-  isFragmentPointer,
-  isPlainObject,
-} from "@steady/json-pointer";
+import { isFragmentPointer, isPlainObject } from "@steady/json-pointer";
 import type { Logger } from "../logging/logger.ts";
 import type { Diagnostic } from "../diagnostic.ts";
 import type { DiagnosticCollector } from "../diagnostics/collector.ts";
@@ -135,7 +131,6 @@ export function generateResponseFromObject(
               logger,
               mediaType.schema,
               pathPattern,
-              method,
               statusCode,
               selectedContentType,
               streamingOptions,
@@ -181,9 +176,6 @@ export function generateResponseFromObject(
         body = generateFromSchemaObject(
           registry,
           mediaType.schema,
-          pathPattern,
-          method,
-          statusCode,
           generatorOptions,
         );
 
@@ -305,7 +297,6 @@ function generateStreamingResponse(
   logger: Logger,
   schema: Schema | ReferenceObject,
   pathPattern: string,
-  method: string,
   statusCode: string,
   contentType: string,
   streamingOptions: StreamingOptions,
@@ -316,21 +307,9 @@ function generateStreamingResponse(
     throw new Error(`Unknown streaming format: ${contentType}`);
   }
 
-  const schemaPointer = formatFragmentPointer([
-    "paths",
-    pathPattern,
-    method,
-    "responses",
-    statusCode,
-    "content",
-    contentType,
-    "schema",
-  ]);
-
   const { stream, warnings } = createStreamingResponse(
     registry,
     schema,
-    schemaPointer,
     format,
     streamingOptions,
   );
@@ -364,9 +343,6 @@ function generateStreamingResponse(
 function generateFromSchemaObject(
   registry: SchemaRegistry,
   schema: Schema | ReferenceObject,
-  pathPattern: string,
-  method: string,
-  statusCode: string,
   generatorOptions: GenerateOptions,
 ): unknown {
   const generator = new RegistryResponseGenerator(registry, generatorOptions);
@@ -380,19 +356,7 @@ function generateFromSchemaObject(
   }
 
   // Inline schema: generate directly
-  return generator.generateFromSchema(
-    schema,
-    formatFragmentPointer([
-      "paths",
-      pathPattern,
-      method,
-      "responses",
-      statusCode,
-      "content",
-      "application/json",
-      "schema",
-    ]),
-  );
+  return generator.generateFromSchema(schema);
 }
 
 /**

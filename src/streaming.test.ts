@@ -130,7 +130,6 @@ Deno.test("createStreamingResponse: generates NDJSON stream", async () => {
   const { stream } = createStreamingResponse(
     registry,
     doc,
-    "#/schema",
     "ndjson",
     { count: 3, interval: 0 },
   );
@@ -171,7 +170,6 @@ Deno.test("createStreamingResponse: generates SSE stream", async () => {
   const { stream } = createStreamingResponse(
     registry,
     doc,
-    "#/schema",
     "sse",
     { count: 2, interval: 0 },
   );
@@ -208,7 +206,6 @@ Deno.test("createStreamingResponse: uses deterministic seeds", async () => {
   const { stream: stream1 } = createStreamingResponse(
     registry,
     doc,
-    "#/schema",
     "ndjson",
     { count: 2, interval: 0, generatorOptions: { seed: 42 } },
   );
@@ -216,7 +213,6 @@ Deno.test("createStreamingResponse: uses deterministic seeds", async () => {
   const { stream: stream2 } = createStreamingResponse(
     registry,
     doc,
-    "#/schema",
     "ndjson",
     { count: 2, interval: 0, generatorOptions: { seed: 42 } },
   );
@@ -269,7 +265,6 @@ Deno.test("createStreamingResponse: handles $ref schemas", async () => {
   const { stream } = createStreamingResponse(
     registry,
     { $ref: "#/components/schemas/Event" },
-    "#/test",
     "ndjson",
     { count: 1, interval: 0 },
   );
@@ -340,7 +335,6 @@ Deno.test("createStreamingResponse: SSE with example event sequence", async () =
   const { stream } = createStreamingResponse(
     registry,
     doc,
-    "#/schema",
     "sse",
     { example: exampleEvents, interval: 0 },
   );
@@ -381,7 +375,6 @@ Deno.test("createStreamingResponse: SSE adds done event if missing", async () =>
   const { stream } = createStreamingResponse(
     registry,
     doc,
-    "#/schema",
     "sse",
     { example: exampleEvents, interval: 0 },
   );
@@ -412,7 +405,6 @@ Deno.test("createStreamingResponse: SSE supports custom event IDs", async () => 
   const { stream } = createStreamingResponse(
     registry,
     doc,
-    "#/schema",
     "sse",
     { example: exampleEvents, interval: 0 },
   );
@@ -443,7 +435,6 @@ Deno.test("createStreamingResponse: SSE supports retry field", async () => {
   const { stream } = createStreamingResponse(
     registry,
     doc,
-    "#/schema",
     "sse",
     { example: exampleEvents, interval: 0 },
   );
@@ -471,7 +462,6 @@ Deno.test("createStreamingResponse: SSE schema-based adds done event", async () 
   const { stream } = createStreamingResponse(
     registry,
     doc,
-    "#/schema",
     "sse",
     { count: 2, interval: 0 },
   );
@@ -580,7 +570,6 @@ Deno.test("createStreamingResponse: NDJSON with array example", async () => {
   const { stream } = createStreamingResponse(
     registry,
     doc,
-    "#/schema",
     "ndjson",
     { example: exampleData, interval: 0 },
   );
@@ -615,7 +604,6 @@ Deno.test("createStreamingResponse: NDJSON with multiline string example", async
   const { stream } = createStreamingResponse(
     registry,
     doc,
-    "#/schema",
     "ndjson",
     { example: multilineExample, interval: 0 },
   );
@@ -656,7 +644,6 @@ Deno.test("createStreamingResponse: NDJSON example does not add _stream metadata
   const { stream } = createStreamingResponse(
     registry,
     doc,
-    "#/schema",
     "ndjson",
     { example: exampleData, interval: 0 },
   );
@@ -688,7 +675,6 @@ Deno.test("createStreamingResponse: NDJSON with invalid example returns warning 
   const { stream, warnings } = createStreamingResponse(
     registry,
     doc,
-    "#/schema",
     "ndjson",
     { example: "not valid json", count: 1, interval: 0 },
   );

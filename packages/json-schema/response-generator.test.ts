@@ -46,7 +46,7 @@ Deno.test("RegistryResponseGenerator - generates string for simple string schema
   const registry = createRegistry(schema);
   const generator = new RegistryResponseGenerator(registry);
 
-  const result = generator.generateFromSchema(schema, "#");
+  const result = generator.generateFromSchema(schema);
 
   assertEquals(typeof result, "string");
 });
@@ -56,7 +56,7 @@ Deno.test("RegistryResponseGenerator - generates number for integer schema", () 
   const registry = createRegistry(schema);
   const generator = new RegistryResponseGenerator(registry);
 
-  const result = generator.generateFromSchema(schema, "#");
+  const result = generator.generateFromSchema(schema);
 
   assertEquals(typeof result, "number");
   assertEquals(Number.isInteger(result), true);
@@ -67,7 +67,7 @@ Deno.test("RegistryResponseGenerator - uses example when provided", () => {
   const registry = createRegistry(schema);
   const generator = new RegistryResponseGenerator(registry);
 
-  const result = generator.generateFromSchema(schema, "#");
+  const result = generator.generateFromSchema(schema);
 
   assertEquals(result, "hello world");
 });
@@ -80,7 +80,7 @@ Deno.test("RegistryResponseGenerator - anyOf with string or null should generate
   const registry = createRegistry(schema);
   const generator = new RegistryResponseGenerator(registry);
 
-  const result = generator.generateFromSchema(schema, "#");
+  const result = generator.generateFromSchema(schema);
 
   // Result should be either a string or null, NOT an empty object
   const isStringOrNull = typeof result === "string" || result === null;
@@ -103,7 +103,7 @@ Deno.test("RegistryResponseGenerator - oneOf should pick first matching schema",
   const registry = createRegistry(schema);
   const generator = new RegistryResponseGenerator(registry);
 
-  const result = generator.generateFromSchema(schema, "#");
+  const result = generator.generateFromSchema(schema);
 
   // Should pick the first option (string)
   assertEquals(typeof result, "string");
@@ -123,7 +123,7 @@ Deno.test("RegistryResponseGenerator - allOf should merge schemas", () => {
   const registry = createRegistry(schema);
   const generator = new RegistryResponseGenerator(registry);
 
-  const result = generator.generateFromSchema(schema, "#") as Record<
+  const result = generator.generateFromSchema(schema) as Record<
     string,
     unknown
   >;
@@ -153,7 +153,7 @@ Deno.test("RegistryResponseGenerator - nested anyOf in object property", () => {
   const registry = createRegistry(schema);
   const generator = new RegistryResponseGenerator(registry);
 
-  const result = generator.generateFromSchema(schema, "#") as Record<
+  const result = generator.generateFromSchema(schema) as Record<
     string,
     unknown
   >;
@@ -811,7 +811,7 @@ Deno.test("RegistryResponseGenerator - array schema with object in examples fall
   const registry = createRegistry(schema);
   const generator = new RegistryResponseGenerator(registry);
 
-  const result = generator.generateFromSchema(schema, "#");
+  const result = generator.generateFromSchema(schema);
   assertEquals(
     Array.isArray(result),
     true,
@@ -828,7 +828,7 @@ Deno.test("RegistryResponseGenerator - array schema with object in example (sing
   const registry = createRegistry(schema);
   const generator = new RegistryResponseGenerator(registry);
 
-  const result = generator.generateFromSchema(schema, "#");
+  const result = generator.generateFromSchema(schema);
   assertEquals(
     Array.isArray(result),
     true,
@@ -845,7 +845,7 @@ Deno.test("RegistryResponseGenerator - object schema with string example falls b
   const registry = createRegistry(schema);
   const generator = new RegistryResponseGenerator(registry);
 
-  const result = generator.generateFromSchema(schema, "#");
+  const result = generator.generateFromSchema(schema);
   assertEquals(
     typeof result === "object" && result !== null && !Array.isArray(result),
     true,
@@ -862,7 +862,7 @@ Deno.test("RegistryResponseGenerator - object schema with array example falls ba
   const registry = createRegistry(schema);
   const generator = new RegistryResponseGenerator(registry);
 
-  const result = generator.generateFromSchema(schema, "#");
+  const result = generator.generateFromSchema(schema);
   assertEquals(
     typeof result === "object" && result !== null && !Array.isArray(result),
     true,
@@ -878,7 +878,7 @@ Deno.test("RegistryResponseGenerator - string schema with object example falls b
   const registry = createRegistry(schema);
   const generator = new RegistryResponseGenerator(registry);
 
-  const result = generator.generateFromSchema(schema, "#");
+  const result = generator.generateFromSchema(schema);
   assertEquals(
     typeof result,
     "string",
@@ -896,7 +896,7 @@ Deno.test("RegistryResponseGenerator - integer schema with string example falls 
   const registry = createRegistry(schema);
   const generator = new RegistryResponseGenerator(registry);
 
-  const result = generator.generateFromSchema(schema, "#");
+  const result = generator.generateFromSchema(schema);
   assertEquals(
     typeof result,
     "number",
@@ -912,7 +912,7 @@ Deno.test("RegistryResponseGenerator - boolean schema with string example falls 
   const registry = createRegistry(schema);
   const generator = new RegistryResponseGenerator(registry);
 
-  const result = generator.generateFromSchema(schema, "#");
+  const result = generator.generateFromSchema(schema);
   assertEquals(
     typeof result,
     "boolean",
@@ -928,7 +928,7 @@ Deno.test("RegistryResponseGenerator - number schema with array in examples fall
   const registry = createRegistry(schema);
   const generator = new RegistryResponseGenerator(registry);
 
-  const result = generator.generateFromSchema(schema, "#");
+  const result = generator.generateFromSchema(schema);
   assertEquals(
     typeof result,
     "number",
@@ -947,7 +947,7 @@ Deno.test("RegistryResponseGenerator - valid array example is used as-is", () =>
   const registry = createRegistry(schema);
   const generator = new RegistryResponseGenerator(registry);
 
-  const result = generator.generateFromSchema(schema, "#");
+  const result = generator.generateFromSchema(schema);
   assertEquals(result, ["a", "b", "c"]);
 });
 
@@ -960,7 +960,7 @@ Deno.test("RegistryResponseGenerator - valid array in examples array is used as-
   const registry = createRegistry(schema);
   const generator = new RegistryResponseGenerator(registry);
 
-  const result = generator.generateFromSchema(schema, "#");
+  const result = generator.generateFromSchema(schema);
   assertEquals(result, [1, 2, 3]);
 });
 
@@ -973,7 +973,7 @@ Deno.test("RegistryResponseGenerator - valid object example is used as-is", () =
   const registry = createRegistry(schema);
   const generator = new RegistryResponseGenerator(registry);
 
-  const result = generator.generateFromSchema(schema, "#");
+  const result = generator.generateFromSchema(schema);
   assertEquals(result, { name: "Alice" });
 });
 
@@ -985,7 +985,7 @@ Deno.test("RegistryResponseGenerator - valid string example is used as-is", () =
   const registry = createRegistry(schema);
   const generator = new RegistryResponseGenerator(registry);
 
-  const result = generator.generateFromSchema(schema, "#");
+  const result = generator.generateFromSchema(schema);
   assertEquals(result, "hello");
 });
 
@@ -997,7 +997,7 @@ Deno.test("RegistryResponseGenerator - null example for nullable schema is used 
   const registry = createRegistry(schema);
   const generator = new RegistryResponseGenerator(registry);
 
-  const result = generator.generateFromSchema(schema, "#");
+  const result = generator.generateFromSchema(schema);
   assertEquals(result, null);
 });
 
@@ -1027,7 +1027,7 @@ Deno.test("RegistryResponseGenerator - type-mismatched example nested inside obj
   const registry = createRegistry(schema);
   const generator = new RegistryResponseGenerator(registry);
 
-  const result = generator.generateFromSchema(schema, "#") as Record<
+  const result = generator.generateFromSchema(schema) as Record<
     string,
     unknown
   >;
@@ -1057,7 +1057,7 @@ Deno.test("RegistryResponseGenerator - required property not in properties shoul
   const registry = createRegistry(schema);
   const generator = new RegistryResponseGenerator(registry);
 
-  const result = generator.generateFromSchema(schema, "#");
+  const result = generator.generateFromSchema(schema);
 
   assertInlineSnapshot(result, `{}`);
 });
@@ -1075,7 +1075,7 @@ Deno.test("RegistryResponseGenerator - phantom required across allOf should be s
   const registry = createRegistry(schema);
   const generator = new RegistryResponseGenerator(registry, { seed: 1 });
 
-  const result = generator.generateFromSchema(schema, "#");
+  const result = generator.generateFromSchema(schema);
 
   assertInlineSnapshot(result, `{}`);
 });
@@ -1093,7 +1093,7 @@ Deno.test("RegistryResponseGenerator - required satisfied by sibling allOf membe
   const registry = createRegistry(schema);
   const generator = new RegistryResponseGenerator(registry, { seed: 1 });
 
-  const result = generator.generateFromSchema(schema, "#") as Record<
+  const result = generator.generateFromSchema(schema) as Record<
     string,
     unknown
   >;
@@ -1120,7 +1120,7 @@ Deno.test("RegistryResponseGenerator - phantom required across deeply nested all
   const registry = createRegistry(schema);
   const generator = new RegistryResponseGenerator(registry, { seed: 1 });
 
-  const result = generator.generateFromSchema(schema, "#") as Record<
+  const result = generator.generateFromSchema(schema) as Record<
     string,
     unknown
   >;
@@ -1146,7 +1146,7 @@ Deno.test("RegistryResponseGenerator - phantom required inside picked anyOf bran
   const registry = createRegistry(schema);
   const generator = new RegistryResponseGenerator(registry, { seed: 1 });
 
-  const result = generator.generateFromSchema(schema, "#") as Record<
+  const result = generator.generateFromSchema(schema) as Record<
     string,
     unknown
   >;
@@ -1229,7 +1229,7 @@ Deno.test("RegistryResponseGenerator - schema with no inferable shape emits null
   const registry = createRegistry(schema);
   const generator = new RegistryResponseGenerator(registry, { seed: 1 });
 
-  const result = generator.generateFromSchema(schema, "#");
+  const result = generator.generateFromSchema(schema);
 
   assertInlineSnapshot(result, `null`);
 });
@@ -1251,7 +1251,7 @@ Deno.test("RegistryResponseGenerator - schema minItems wins over generator optio
     arrayMax: 2,
   });
 
-  const result = generator.generateFromSchema(schema, "#") as unknown[];
+  const result = generator.generateFromSchema(schema) as unknown[];
 
   assertEquals(result.length, 5);
 });
@@ -1271,7 +1271,7 @@ Deno.test("RegistryResponseGenerator - generator option arrayMin applies when sc
     arrayMax: 3,
   });
 
-  const result = generator.generateFromSchema(schema, "#") as unknown[];
+  const result = generator.generateFromSchema(schema) as unknown[];
 
   assertEquals(result.length, 3);
 });
@@ -1291,7 +1291,7 @@ Deno.test("RegistryResponseGenerator - schema maxItems wins over generator optio
     arrayMax: 10,
   });
 
-  const result = generator.generateFromSchema(schema, "#") as unknown[];
+  const result = generator.generateFromSchema(schema) as unknown[];
 
   // Result length must not exceed schema maxItems; minimum is clamped
   // to maxItems when option arrayMin would otherwise exceed it.
