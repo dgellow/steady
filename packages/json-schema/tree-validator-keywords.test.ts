@@ -362,3 +362,21 @@ Deno.test("unevaluatedItems: what prefixItems, items and contains evaluated", ()
     "a conditional may evaluate any item",
   );
 });
+
+Deno.test("allOf: a closing leaf about a property another member evaluates is marked", () => {
+  const schema: Schema = {
+    $defs: { Base: { properties: { a: {} } } },
+    allOf: [
+      { $ref: "#/$defs/Base" },
+      { properties: { b: {} }, additionalProperties: false },
+    ],
+  };
+  const marked = leaves(validate(schema, { a: 1, b: 2, c: 3 })).map((leaf) =>
+    `${leaf.keyword} ${leaf.field} ${leaf.evaluatedBySibling === true}`
+  );
+  assertEquals(marked, [
+    "additionalProperties a true",
+    "additionalProperties c false",
+  ]);
+  assertEquals(found(schema, { b: 2 }), []);
+});

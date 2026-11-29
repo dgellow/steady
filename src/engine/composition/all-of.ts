@@ -5,9 +5,10 @@
  * children. Unlike oneOf, there's no variant selection. Every child's
  * diagnostics are reported.
  *
- * Pitfall detection:
- * - additionalProperties: false rejecting sibling allOf members' properties
- * - Contradictory type constraints (impossible schema)
+ * Pitfall detection: contradictory type constraints (impossible schema).
+ * A member whose additionalProperties: false rejects a property another
+ * member declares is attributed at the leaf (`evaluatedBySibling`, found
+ * by the validator, which sees through $ref).
  */
 
 import type { Diagnostic } from "../../diagnostic.ts";
@@ -27,76 +28,14 @@ export function attributeAllOf(
     return contradictory;
   }
 
-  let diagnostics = childResults.flatMap((c) => c.diagnostics);
+  const diagnostics = childResults.flatMap((c) => c.diagnostics);
   const structurallyValid = childResults.every((c) => c.structurallyValid);
   const structuralFailureCount = childResults.reduce(
     (sum, c) => sum + c.structuralFailureCount,
     0,
   );
 
-  // Pitfall: additionalProperties: false rejecting sibling properties
-  diagnostics = detectAdditionalPropertiesPitfall(diagnostics, context);
-
   return { diagnostics, structurallyValid, structuralFailureCount };
-}
-
-/**
- * Detect the allOf + additionalProperties: false pitfall.
- *
- * When an allOf member has additionalProperties: false, it only sees its own
- * properties. Properties from sibling members are "additional" from its
- * perspective. This is almost always a spec issue, not an SDK issue.
- */
-function detectAdditionalPropertiesPitfall(
-  diagnostics: Diagnostic[],
-  context: CompositionContext,
-): Diagnostic[] {
-  const allOfMembers = context.schema.allOf;
-  if (!allOfMembers || allOfMembers.length < 2) {
-    return diagnostics;
-  }
-
-  const hasE3009 = diagnostics.some((d) => d.code === "E3009");
-  if (!hasE3009) {
-    return diagnostics;
-  }
-
-  // Collect property names from each allOf member
-  const memberProperties: Set<string>[] = allOfMembers.map(
-    (member) => {
-      if (typeof member === "boolean" || !member.properties) {
-        return new Set<string>();
-      }
-      return new Set(Object.keys(member.properties));
-    },
-  );
-
-  return diagnostics.map((diag) => {
-    if (diag.code !== "E3009") return diag;
-
-    const propertyName = typeof diag.actual === "string" ? diag.actual : null;
-    if (!propertyName) return diag;
-
-    const existsInSibling = memberProperties.some((props) =>
-      props.has(propertyName)
-    );
-    if (!existsInSibling) return diag;
-
-    return {
-      ...diag,
-      category: "spec-issue" as const,
-      attribution: {
-        confidence: 1.0,
-        reasoning: [
-          "allOf + additionalProperties pitfall",
-          `Property "${propertyName}" exists in a sibling allOf member`,
-          ...diag.attribution.reasoning,
-        ],
-      },
-      suggestion:
-        "Use unevaluatedProperties instead of additionalProperties in allOf",
-    };
-  });
 }
 
 /**

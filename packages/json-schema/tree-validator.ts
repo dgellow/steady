@@ -59,6 +59,15 @@ export interface ValidationNode {
    */
   dependsOn?: string;
 
+  /**
+   * On an `additionalProperties` or `unevaluatedProperties` leaf inside a
+   * member of an allOf: another member of that allOf evaluates the
+   * property. The member does not see its siblings, so the property is
+   * unknown to it although the composed schema declares it: the allOf +
+   * additionalProperties pitfall.
+   */
+  evaluatedBySibling?: boolean;
+
   // Tree structure
   children?: ValidationNode[];
   variantIndex?: number;
@@ -1537,6 +1546,11 @@ export class TreeValidator {
     evaluation: Evaluation | undefined,
   ): void {
     const childResults: ValidationNode[] = [];
+    const members: {
+      schema: Schema | boolean;
+      path: PointerPath;
+      errors: ValidationNode[];
+    }[] = [];
     let allValid = true;
 
     for (let i = 0; i < subschemas.length; i++) {
@@ -1567,9 +1581,14 @@ export class TreeValidator {
         schemaPath: formatFragmentPointer(subPath),
         children: subErrors.length > 0 ? subErrors : undefined,
       });
+      members.push({ schema: sub, path: subPath, errors: subErrors });
     }
 
     if (allValid) return;
+
+    if (isPlainObject(data) && members.length > 1) {
+      this.markSiblingEvaluations(data, members, dataPath, base);
+    }
 
     // schemaPath points to the schema containing `allOf`, matching the
     // leaf keyword convention (the `keyword` field carries "allOf").
@@ -1579,6 +1598,59 @@ export class TreeValidator {
       path: dataPath,
       schemaPath: formatFragmentPointer(schemaPath),
       children: childResults,
+    });
+  }
+
+  /**
+   * Mark the closing leaves of each member of a failed allOf (an
+   * `additionalProperties` or `unevaluatedProperties` leaf about the
+   * allOf's own value) whose property another member evaluates
+   * (`evaluatedBySibling`). What a member evaluates is found by applying
+   * it again, with an evaluation; only for an allOf that failed with such
+   * a leaf, so valid requests pay nothing.
+   */
+  private markSiblingEvaluations(
+    data: Record<string, unknown>,
+    members: {
+      schema: Schema | boolean;
+      path: PointerPath;
+      errors: ValidationNode[];
+    }[],
+    dataPath: string[],
+    base: string,
+  ): void {
+    const closing = members.map((member) =>
+      closingLeaves(member.errors, dataPath.length)
+    );
+    if (closing.every((leaves) => leaves.length === 0)) return;
+
+    const evaluations = members.map((member) => {
+      const evaluation = new Evaluation();
+      this.validateSchema(
+        data,
+        member.schema,
+        member.path,
+        dataPath,
+        [],
+        base,
+        {},
+        evaluation,
+      );
+      return evaluation;
+    });
+
+    closing.forEach((leaves, i) => {
+      for (const leaf of leaves) {
+        const name = leaf.field;
+        if (name === undefined) continue;
+        if (
+          evaluations.some((evaluation, j) =>
+            j !== i && evaluation.hasProperty(name)
+          )
+        ) {
+          leaf.evaluatedBySibling = true;
+        }
+      }
     });
   }
 
@@ -1722,6 +1794,30 @@ export class TreeValidator {
 }
 
 // ── Utilities ──────────────────────────────────────────────────────
+
+/**
+ * The `additionalProperties` and `unevaluatedProperties` leaves of `errors`
+ * about the value at data path length `depth`: those of the schema itself
+ * and of the compositions inside it, not those of the values below.
+ */
+function closingLeaves(
+  errors: ValidationNode[],
+  depth: number,
+): ValidationNode[] {
+  const found: ValidationNode[] = [];
+  const pending = [...errors];
+  for (let node = pending.pop(); node !== undefined; node = pending.pop()) {
+    if (node.path.length !== depth) continue;
+    if (
+      node.keyword === "additionalProperties" ||
+      node.keyword === "unevaluatedProperties"
+    ) {
+      found.push(node);
+    }
+    if (node.children !== undefined) pending.push(...node.children);
+  }
+  return found;
+}
 
 /**
  * Why a property name failed `propertyNames`, from the first leaf of its
