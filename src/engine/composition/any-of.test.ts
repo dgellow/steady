@@ -23,6 +23,7 @@ function makeContext(): CompositionContext {
     schemaPath: "#/anyOf",
     schema: {},
     data: {},
+    resolveRef: () => undefined,
   };
 }
 
