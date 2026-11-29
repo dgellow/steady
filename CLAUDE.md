@@ -87,11 +87,11 @@ count and every failing case are recorded in its snapshot. Do not quote a number
 here; read the snapshot. Not evaluated by design, and never to be added: regular
 expressions from the spec (`pattern`, `patternProperties`) and conditional
 schemas (`if`/`then`/`else`, `dependentSchemas`). The validator must not call
-`new RegExp` on anything a spec provides. Not validated yet:
-`dependentRequired`, `contains`, `minContains`, `maxContains`, `propertyNames`,
-`unevaluatedProperties`, `unevaluatedItems`, `$dynamicRef`, `$dynamicAnchor`. A
-validator change that alters the outcome of any suite case fails the test;
-update the snapshot with
+`new RegExp` on anything a spec provides. Where one of those keywords applies,
+`unevaluatedProperties` and `unevaluatedItems` count every property and item as
+evaluated. Not validated yet: `$dynamicRef`, `$dynamicAnchor`. A validator
+change that alters the outcome of any suite case fails the test; update the
+snapshot with
 `./scripts/test packages/json-schema/test-suite.test.ts -- --update` only when
 the change is an improvement.
 

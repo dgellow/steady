@@ -27,7 +27,7 @@ export interface BaseSchema {
   $dynamicAnchor?: string;
   $vocabulary?: Record<string, boolean>;
   $comment?: string;
-  $defs?: Record<string, Schema>;
+  $defs?: Record<string, Schema | boolean>;
 
   // Metadata
   title?: string;
@@ -59,13 +59,13 @@ export interface TypeSchema extends BaseSchema {
   format?: string;
   contentEncoding?: string;
   contentMediaType?: string;
-  contentSchema?: Schema;
+  contentSchema?: Schema | boolean;
 
   // Array validation
-  items?: Schema | Schema[];
-  prefixItems?: Schema[];
+  items?: Schema | boolean | (Schema | boolean)[];
+  prefixItems?: (Schema | boolean)[];
   unevaluatedItems?: boolean | Schema;
-  contains?: Schema;
+  contains?: Schema | boolean;
   minContains?: number;
   maxContains?: number;
   maxItems?: number;
@@ -73,27 +73,27 @@ export interface TypeSchema extends BaseSchema {
   uniqueItems?: boolean;
 
   // Object validation
-  properties?: Record<string, Schema>;
-  patternProperties?: Record<string, Schema>;
+  properties?: Record<string, Schema | boolean>;
+  patternProperties?: Record<string, Schema | boolean>;
   additionalProperties?: boolean | Schema;
   unevaluatedProperties?: boolean | Schema;
-  propertyNames?: Schema;
+  propertyNames?: Schema | boolean;
   maxProperties?: number;
   minProperties?: number;
   required?: string[];
   dependentRequired?: Record<string, string[]>;
-  dependentSchemas?: Record<string, Schema>;
+  dependentSchemas?: Record<string, Schema | boolean>;
 
   // Composition
-  allOf?: Schema[];
-  anyOf?: Schema[];
-  oneOf?: Schema[];
-  not?: Schema;
+  allOf?: (Schema | boolean)[];
+  anyOf?: (Schema | boolean)[];
+  oneOf?: (Schema | boolean)[];
+  not?: Schema | boolean;
 
   // Conditional
-  if?: Schema;
-  then?: Schema;
-  else?: Schema;
+  if?: Schema | boolean;
+  then?: Schema | boolean;
+  else?: Schema | boolean;
 }
 
 export interface OpenApiExtensions {

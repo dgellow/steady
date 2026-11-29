@@ -290,7 +290,7 @@ Only return the JSON object, nothing else.`;
     }
 
     if (
-      schema.type === "array" && schema.items &&
+      schema.type === "array" && typeof schema.items === "object" &&
       !Array.isArray(schema.items) &&
       !this.isReferenceObject(schema.items)
     ) {

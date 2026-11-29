@@ -567,7 +567,10 @@ const EXPLANATIONS: Record<ECode, Explanation> = {
       "    additionalProperties: false",
     fix: "No action needed. Strings are not checked against pattern. An\n" +
       "object with patternProperties gets no additional-property errors.\n" +
-      "Schemas under if, then, else and dependentSchemas are not applied.",
+      "Schemas under if, then, else and dependentSchemas are not applied.\n" +
+      "Where one of these keywords applies, unevaluatedProperties and\n" +
+      "unevaluatedItems reject no property and no item: any of them may\n" +
+      "be evaluated by the keyword.",
     seeAlso: ["E1015"],
   },
 
@@ -799,7 +802,8 @@ const EXPLANATIONS: Record<ECode, Explanation> = {
   E3007: {
     description:
       "A field marked as required in the schema is missing from the\n" +
-      "request body.",
+      "request body: it is in required, or in dependentRequired under a\n" +
+      "property the body has.",
     reasoning:
       "This is an SDK issue with medium confidence. If the SDK controls\n" +
       "the object structure, it should include all required fields.\n" +
@@ -837,7 +841,10 @@ const EXPLANATIONS: Record<ECode, Explanation> = {
     description:
       "The request body contains a property that the schema doesn't\n" +
       "allow. The schema has additionalProperties: false and the SDK\n" +
-      "sent a field not listed in properties.",
+      "sent a field not listed in properties, or unevaluatedProperties:\n" +
+      "false and no schema applied to the object (its properties, allOf\n" +
+      "members, $ref targets, the variants of anyOf and oneOf that\n" +
+      "match) declares the field.",
     reasoning:
       "This is an SDK issue, but with low confidence. Often this is a\n" +
       "serialization format mismatch rather than a true extra property.\n" +
@@ -852,7 +859,8 @@ const EXPLANATIONS: Record<ECode, Explanation> = {
       "If it looks like a serialization issue (brackets, dots), check\n" +
       "the SDK's object/array encoding settings.\n" +
       "If the spec uses allOf + additionalProperties: false, the spec\n" +
-      "may need restructuring.",
+      "may need restructuring: unevaluatedProperties: false next to the\n" +
+      "allOf closes the composed object (OpenAPI 3.1).",
     seeAlso: ["E5003", "E3012"],
   },
 
@@ -1166,8 +1174,9 @@ const EXPLANATIONS: Record<ECode, Explanation> = {
     description:
       "A value violates a content constraint that has no code of its\n" +
       "own: the number of properties of an object (minProperties,\n" +
-      "maxProperties), uniqueItems, or a value nested deeper than Steady\n" +
-      "validates.",
+      "maxProperties), its property names (propertyNames), uniqueItems,\n" +
+      "array items no schema evaluates (unevaluatedItems: false), or a\n" +
+      "value nested deeper than Steady validates.",
     reasoning:
       "This is a content note. These constraints are about what the\n" +
       "value contains, not about how the SDK transported it. The SDK\n" +
@@ -1210,7 +1219,9 @@ const EXPLANATIONS: Record<ECode, Explanation> = {
 
   E4005: {
     description: "An array has fewer items than minItems or more items than\n" +
-      "maxItems.",
+      "maxItems, more items than a tuple allows (prefixItems with\n" +
+      "items: false), or fewer or more items that match contains than\n" +
+      "minContains and maxContains allow.",
     reasoning: "This is a content note. Array size constraints validate the\n" +
       "content, not the transport. The SDK correctly sent an array.",
     example: "  # Spec: tags minItems: 1, maxItems: 5\n" +

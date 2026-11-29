@@ -646,7 +646,7 @@ export type RefResolver = (schema: Schema) => Schema | undefined;
 
 /** Resolve a schema, following $ref if present. */
 function resolve(
-  schema: Schema | null | undefined,
+  schema: Schema | boolean | null | undefined,
   resolver?: RefResolver,
 ): Schema | undefined {
   if (schema === null || schema === undefined) return undefined;

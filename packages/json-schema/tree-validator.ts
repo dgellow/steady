@@ -53,6 +53,12 @@ export interface ValidationNode {
    */
   optionalProperty?: string;
 
+  /**
+   * On a `dependentRequired` leaf: the property whose presence requires
+   * `field`.
+   */
+  dependsOn?: string;
+
   // Tree structure
   children?: ValidationNode[];
   variantIndex?: number;
@@ -115,6 +121,73 @@ export const CONDITIONAL_KEYWORDS = [
   "else",
   "dependentSchemas",
 ] as const;
+
+/**
+ * What the schemas applied to one value evaluated: the annotations that
+ * `unevaluatedProperties` and `unevaluatedItems` read (JSON Schema 2020-12
+ * Core, section 11). Collected only where one of them applies, by the
+ * schemas applied to the same value through `$ref`, `allOf`, `anyOf` and
+ * `oneOf`.
+ *
+ * A schema that fails evaluates nothing (section 7.7.1.2). The validator
+ * drops what a variant of `anyOf` or `oneOf` evaluated when the variant
+ * fails and the composition holds, because that changes the outcome. When
+ * the composition fails, or a `$ref` or `allOf` member fails, the schema
+ * that holds `unevaluated*` fails anyway: what they evaluated is kept, so
+ * the one error that matters is not buried under an error for every
+ * property they declare.
+ */
+class Evaluation {
+  /** Every property may have been evaluated. */
+  allProperties = false;
+  readonly properties = new Set<string>();
+  /** Every item may have been evaluated. */
+  allItems = false;
+  /** The items before this index were evaluated (`prefixItems`). */
+  prefix = 0;
+  /** Items evaluated by `contains`. */
+  readonly indices = new Set<number>();
+
+  /**
+   * A keyword applies that the validator does not evaluate. It may have
+   * evaluated any property and any item.
+   */
+  unknown(): void {
+    this.allProperties = true;
+    this.allItems = true;
+  }
+
+  hasProperty(name: string): boolean {
+    return this.allProperties || this.properties.has(name);
+  }
+
+  hasItem(index: number): boolean {
+    return this.allItems || index < this.prefix || this.indices.has(index);
+  }
+
+  add(other: Evaluation): void {
+    if (other.allProperties) this.allProperties = true;
+    else if (!this.allProperties) {
+      for (const name of other.properties) this.properties.add(name);
+    }
+    if (other.allItems) this.allItems = true;
+    else if (!this.allItems) {
+      this.prefix = Math.max(this.prefix, other.prefix);
+      for (const index of other.indices) this.indices.add(index);
+    }
+  }
+}
+
+/**
+ * Whether a keyword the validator does not evaluate applies in `schema`, one
+ * that evaluates properties or items when it is evaluated: `if` (with
+ * `then` and `else`, section 10.2.2), `dependentSchemas`, and `$dynamicRef`,
+ * which is not resolved.
+ */
+function appliesUnevaluatedKeyword(schema: Schema): boolean {
+  return schema.if !== undefined || schema.dependentSchemas !== undefined ||
+    schema.$dynamicRef !== undefined;
+}
 
 /**
  * Where a value sits in its parent. One per value: every schema applied to
@@ -200,7 +273,16 @@ export class TreeValidator {
     this.localRoot = schema;
     const base = this.registry?.baseOf(schemaPath) ?? DOCUMENT_BASE;
     try {
-      this.validateSchema(data, schema, path, dataPath, errors, base, {});
+      this.validateSchema(
+        data,
+        schema,
+        path,
+        dataPath,
+        errors,
+        base,
+        {},
+        undefined,
+      );
     } finally {
       // Empty after a normal return. An exception can leave entries behind.
       this.activeRefs.clear();
@@ -235,6 +317,10 @@ export class TreeValidator {
    * appended via `[...schemaPath, segment]`, and the only time a
    * `FragmentPointer` is produced is when it leaves this module via a
    * `ValidationNode`, at which point we call `formatFragmentPointer`.
+   *
+   * `evaluation` is where what this schema evaluates is recorded, when a
+   * schema applied to the same value has `unevaluatedProperties` or
+   * `unevaluatedItems`; `undefined` otherwise.
    */
   private validateSchema(
     data: unknown,
@@ -244,6 +330,7 @@ export class TreeValidator {
     errors: ValidationNode[],
     base: string,
     context: ValueContext,
+    evaluation: Evaluation | undefined,
   ): void {
     if (dataPath.length - this.rootDepth > MAX_VALIDATION_DEPTH) {
       if (!this.depthReported) {
@@ -282,55 +369,32 @@ export class TreeValidator {
       base = this.resolver().baseInside(schema.$id, base);
     }
 
-    // $ref: resolve and validate. In JSON Schema 2020-12, sibling keywords
-    // alongside $ref are valid and must be applied.
-    if (schema.$ref) {
-      const target = this.followRef(schema.$ref, base);
-      if (target !== undefined) {
-        const refPath: PointerPath = parseFragmentPointer(target.pointer);
-        if (typeof target.schema === "boolean") {
-          this.validateSchema(
-            data,
-            target.schema,
-            refPath,
-            dataPath,
-            errors,
-            target.base,
-            context,
-          );
-        } else if (this.enterRef(target.schema, data, dataPath.length)) {
-          try {
-            this.validateSchema(
-              data,
-              target.schema,
-              refPath,
-              dataPath,
-              errors,
-              target.base,
-              context,
-            );
-          } finally {
-            this.leaveRef(target.schema);
-          }
-        }
-      }
+    // A schema with unevaluated* sees what its own keywords and the schemas
+    // applied through it evaluated, and nothing else: not its siblings
+    // (2020-12 Core, section 11). The others record where their caller
+    // asked them to.
+    const own = schema.unevaluatedProperties !== undefined ||
+        schema.unevaluatedItems !== undefined
+      ? new Evaluation()
+      : undefined;
+    const evaluated = own ?? evaluation;
+    if (evaluated !== undefined && appliesUnevaluatedKeyword(schema)) {
+      evaluated.unknown();
+    }
 
-      // Apply sibling keywords from the $ref-bearing schema.
-      // Build a sibling schema with $ref removed, then validate if non-empty.
-      const { $ref: _, ...siblings } = schema;
-      const siblingKeys = Object.keys(siblings);
-      if (siblingKeys.length > 0) {
-        this.validateSchema(
-          data,
-          siblings,
-          schemaPath,
-          dataPath,
-          errors,
-          base,
-          context,
-        );
-      }
-      return;
+    // $ref: an in-place applicator. In JSON Schema 2020-12, the keywords
+    // beside it apply too; they are validated below like those of any
+    // schema.
+    if (schema.$ref) {
+      this.applyRef(
+        data,
+        schema.$ref,
+        dataPath,
+        errors,
+        base,
+        context,
+        evaluated,
+      );
     }
 
     // Composition keywords, create tree nodes
@@ -343,6 +407,7 @@ export class TreeValidator {
         errors,
         base,
         context,
+        evaluated,
       );
     }
     if (schema.anyOf) {
@@ -354,6 +419,7 @@ export class TreeValidator {
         errors,
         base,
         context,
+        evaluated,
       );
     }
     if (schema.allOf) {
@@ -365,11 +431,13 @@ export class TreeValidator {
         errors,
         base,
         context,
+        evaluated,
       );
     }
 
     // not: data must NOT validate against the inner schema.
-    // No inner errors means the data matched, so `not` rejects.
+    // No inner errors means the data matched, so `not` rejects. What the
+    // inner schema evaluates never counts: when `not` holds, it failed.
     if (schema.not !== undefined) {
       const innerErrors: ValidationNode[] = [];
       this.validateSchema(
@@ -380,6 +448,7 @@ export class TreeValidator {
         innerErrors,
         base,
         context,
+        undefined,
       );
       if (innerErrors.length === 0) {
         errors.push({
@@ -430,6 +499,17 @@ export class TreeValidator {
         }
       }
 
+      if (schema.dependentRequired) {
+        this.validateDependentRequired(
+          obj,
+          schema,
+          schemaPath,
+          dataPath,
+          errors,
+          context,
+        );
+      }
+
       // properties (applicator, flattened)
       const evaluatedProps = new Set<string>();
       if (schema.properties) {
@@ -442,14 +522,18 @@ export class TreeValidator {
           base,
           evaluatedProps,
           context,
+          evaluated,
         );
       }
 
       // patternProperties is not evaluated: see `REGEX_KEYWORDS`. Any
       // property name may match one of its patterns, so no property of
-      // this object can be called additional.
+      // this object can be called additional, or unevaluated.
       const anyNameMayBeCovered = schema.patternProperties !== undefined &&
         Object.keys(schema.patternProperties).length > 0;
+      if (anyNameMayBeCovered && evaluated !== undefined) {
+        evaluated.allProperties = true;
+      }
 
       // additionalProperties
       if (schema.additionalProperties !== undefined && !anyNameMayBeCovered) {
@@ -462,6 +546,19 @@ export class TreeValidator {
           base,
           evaluatedProps,
           context,
+        );
+        // It applies to every property `properties` does not name.
+        if (evaluated !== undefined) evaluated.allProperties = true;
+      }
+
+      if (schema.propertyNames !== undefined) {
+        this.validatePropertyNames(
+          obj,
+          schema.propertyNames,
+          schemaPath,
+          dataPath,
+          errors,
+          base,
         );
       }
 
@@ -513,7 +610,43 @@ export class TreeValidator {
         dataPath,
         errors,
         base,
+        evaluated,
       );
+    }
+
+    if (own !== undefined) {
+      if (schema.unevaluatedProperties !== undefined && isPlainObject(data)) {
+        this.validateUnevaluatedProperties(
+          data,
+          schema.unevaluatedProperties,
+          own,
+          schemaPath,
+          dataPath,
+          errors,
+          base,
+          context,
+        );
+      }
+      if (schema.unevaluatedItems !== undefined && Array.isArray(data)) {
+        this.validateUnevaluatedItems(
+          data,
+          schema.unevaluatedItems,
+          own,
+          schemaPath,
+          dataPath,
+          errors,
+          base,
+        );
+      }
+      // unevaluated* apply to what is left, so after them everything is
+      // evaluated.
+      if (evaluation !== undefined) {
+        evaluation.add(own);
+        if (schema.unevaluatedProperties !== undefined) {
+          evaluation.allProperties = true;
+        }
+        if (schema.unevaluatedItems !== undefined) evaluation.allItems = true;
+      }
     }
   }
 
@@ -564,7 +697,7 @@ export class TreeValidator {
    */
   private filterRequired(
     required: string[],
-    properties: Record<string, Schema> | undefined,
+    properties: Record<string, Schema | boolean> | undefined,
   ): string[] {
     if (!this.direction || !properties) return required;
 
@@ -608,21 +741,68 @@ export class TreeValidator {
     }
   }
 
+  /**
+   * dependentRequired (2020-12 Validation, section 6.5.4): when a property
+   * is present, the properties it names are required. Filtered by
+   * direction like `required`.
+   */
+  private validateDependentRequired(
+    obj: Record<string, unknown>,
+    schema: Schema,
+    schemaPath: PointerPath,
+    dataPath: string[],
+    errors: ValidationNode[],
+    context: ValueContext,
+  ): void {
+    for (
+      const [trigger, dependents] of Object.entries(
+        schema.dependentRequired ?? {},
+      )
+    ) {
+      if (!Object.hasOwn(obj, trigger)) continue;
+      const required = this.filterRequired(dependents, schema.properties);
+      if (required.length === 0) continue;
+      context.required ??= new Set();
+      for (const field of required) {
+        context.required.add(field);
+        if (Object.hasOwn(obj, field)) continue;
+        const leaf: ValidationNode = {
+          valid: false,
+          keyword: "dependentRequired",
+          path: dataPath,
+          schemaPath: formatFragmentPointer(schemaPath),
+          field,
+          expected: field,
+          dependsOn: trigger,
+          message: `Missing property ${JSON.stringify(field)}, required when ${
+            JSON.stringify(trigger)
+          } is present`,
+        };
+        errors.push(leaf);
+        if (context.property !== undefined) {
+          this.missingInProperty.push({ leaf, property: context.property });
+        }
+      }
+    }
+  }
+
   // ── Properties (applicator, flattened) ──────────────────────────
 
   private validateProperties(
     obj: Record<string, unknown>,
-    properties: Record<string, Schema>,
+    properties: Record<string, Schema | boolean>,
     schemaPath: PointerPath,
     dataPath: string[],
     errors: ValidationNode[],
     base: string,
     evaluatedProps: Set<string>,
     owner: ValueContext,
+    evaluated: Evaluation | undefined,
   ): void {
     for (const [propName, propSchema] of Object.entries(properties)) {
       evaluatedProps.add(propName);
       if (Object.hasOwn(obj, propName)) {
+        evaluated?.properties.add(propName);
         this.validateSchema(
           obj[propName],
           propSchema,
@@ -631,8 +811,141 @@ export class TreeValidator {
           errors,
           base,
           { property: { name: propName, owner } },
+          undefined,
         );
       }
+    }
+  }
+
+  /**
+   * propertyNames (2020-12 Core, section 10.3.2.4): every property name,
+   * as a string, is valid against the schema. One leaf per name that is
+   * not, on the object: the name is wrong, not its value.
+   */
+  private validatePropertyNames(
+    obj: Record<string, unknown>,
+    names: Schema | boolean,
+    schemaPath: PointerPath,
+    dataPath: string[],
+    errors: ValidationNode[],
+    base: string,
+  ): void {
+    const namesPath: PointerPath = [...schemaPath, "propertyNames"];
+    for (const name of Object.keys(obj)) {
+      const nameErrors: ValidationNode[] = [];
+      this.validateSchema(
+        name,
+        names,
+        namesPath,
+        dataPath,
+        nameErrors,
+        base,
+        {},
+        undefined,
+      );
+      const first = nameErrors[0];
+      if (first === undefined) continue;
+      errors.push({
+        valid: false,
+        keyword: "propertyNames",
+        path: dataPath,
+        schemaPath: formatFragmentPointer(schemaPath),
+        field: name,
+        actual: name,
+        message: `Property name ${
+          JSON.stringify(name)
+        } is not allowed by propertyNames: ${describeNameFailure(first)}`,
+      });
+    }
+  }
+
+  /**
+   * unevaluatedProperties (2020-12 Core, section 11.3): applies to every
+   * property that none of the schemas applied to the object evaluated.
+   */
+  private validateUnevaluatedProperties(
+    obj: Record<string, unknown>,
+    unevaluated: Schema | boolean,
+    evaluation: Evaluation,
+    schemaPath: PointerPath,
+    dataPath: string[],
+    errors: ValidationNode[],
+    base: string,
+    owner: ValueContext,
+  ): void {
+    if (unevaluated === true || evaluation.allProperties) return;
+    for (const name of Object.keys(obj)) {
+      if (evaluation.hasProperty(name)) continue;
+      if (unevaluated === false) {
+        errors.push({
+          valid: false,
+          keyword: "unevaluatedProperties",
+          path: dataPath,
+          schemaPath: formatFragmentPointer(schemaPath),
+          field: name,
+          expected: false,
+        });
+        continue;
+      }
+      this.validateSchema(
+        obj[name],
+        unevaluated,
+        [...schemaPath, "unevaluatedProperties"],
+        [...dataPath, name],
+        errors,
+        base,
+        { property: { name, owner } },
+        undefined,
+      );
+    }
+  }
+
+  /**
+   * unevaluatedItems (2020-12 Core, section 11.2): applies to every item
+   * that none of the schemas applied to the array evaluated. With `false`,
+   * one leaf on the array names them all.
+   */
+  private validateUnevaluatedItems(
+    array: unknown[],
+    unevaluated: Schema | boolean,
+    evaluation: Evaluation,
+    schemaPath: PointerPath,
+    dataPath: string[],
+    errors: ValidationNode[],
+    base: string,
+  ): void {
+    if (unevaluated === true || evaluation.allItems) return;
+    const indices: number[] = [];
+    for (let i = 0; i < array.length; i++) {
+      if (!evaluation.hasItem(i)) indices.push(i);
+    }
+    if (indices.length === 0) return;
+    if (unevaluated === false) {
+      const list = indices.join(", ");
+      errors.push({
+        valid: false,
+        keyword: "unevaluatedItems",
+        path: dataPath,
+        schemaPath: formatFragmentPointer(schemaPath),
+        expected: false,
+        actual: indices,
+        message: indices.length === 1
+          ? `Item at ${list} is not evaluated by any schema, and unevaluatedItems is false`
+          : `Items at ${list} are not evaluated by any schema, and unevaluatedItems is false`,
+      });
+      return;
+    }
+    for (const i of indices) {
+      this.validateSchema(
+        array[i],
+        unevaluated,
+        [...schemaPath, "unevaluatedItems"],
+        [...dataPath, String(i)],
+        errors,
+        base,
+        { arrayItem: true },
+        undefined,
+      );
     }
   }
 
@@ -672,6 +985,7 @@ export class TreeValidator {
           errors,
           base,
           { property: { name: propName, owner } },
+          undefined,
         );
       }
     }
@@ -875,6 +1189,7 @@ export class TreeValidator {
     dataPath: string[],
     errors: ValidationNode[],
     base: string,
+    evaluated: Evaluation | undefined,
   ): void {
     if (schema.minItems !== undefined && data.length < schema.minItems) {
       errors.push({
@@ -898,40 +1213,74 @@ export class TreeValidator {
       });
     }
 
-    // items: validate each element (flattened, indexed paths)
-    if (
-      schema.items && typeof schema.items === "object" &&
-      !Array.isArray(schema.items)
+    // prefixItems: the item at each position against the schema at that
+    // position (2020-12 Core, section 10.3.1.1).
+    const prefixItems = schema.prefixItems ?? [];
+    for (let i = 0; i < prefixItems.length && i < data.length; i++) {
+      const itemSchema = prefixItems[i];
+      if (itemSchema === undefined) continue;
+      this.validateSchema(
+        data[i],
+        itemSchema,
+        [...schemaPath, "prefixItems", String(i)],
+        [...dataPath, String(i)],
+        errors,
+        base,
+        { arrayItem: true },
+        undefined,
+      );
+    }
+    if (evaluated !== undefined) {
+      evaluated.prefix = Math.max(evaluated.prefix, prefixItems.length);
+    }
+
+    // items: the items after those of prefixItems (section 10.3.1.2). The
+    // array form of earlier drafts is not read; OpenAPI does not allow it.
+    const items = schema.items;
+    if (items !== undefined && evaluated !== undefined) {
+      evaluated.allItems = true;
+    }
+    if (items === false) {
+      if (data.length > prefixItems.length) {
+        errors.push({
+          valid: false,
+          keyword: "items",
+          path: dataPath,
+          schemaPath: formatFragmentPointer(schemaPath),
+          expected: prefixItems.length,
+          actual: data.length,
+          message:
+            `Array has ${data.length} items. The schema allows at most ${prefixItems.length} (items: false)`,
+        });
+      }
+    } else if (
+      items !== undefined && items !== true && !Array.isArray(items)
     ) {
-      for (let i = 0; i < data.length; i++) {
+      for (let i = prefixItems.length; i < data.length; i++) {
         this.validateSchema(
           data[i],
-          schema.items,
+          items,
           [...schemaPath, "items"],
           [...dataPath, String(i)],
           errors,
           base,
           { arrayItem: true },
+          undefined,
         );
       }
     }
 
-    // prefixItems: validate positional items
-    if (schema.prefixItems) {
-      for (let i = 0; i < schema.prefixItems.length && i < data.length; i++) {
-        const itemSchema = schema.prefixItems[i];
-        if (itemSchema) {
-          this.validateSchema(
-            data[i],
-            itemSchema,
-            [...schemaPath, "prefixItems", String(i)],
-            [...dataPath, String(i)],
-            errors,
-            base,
-            { arrayItem: true },
-          );
-        }
-      }
+    if (schema.contains !== undefined) {
+      this.validateContains(
+        data,
+        schema,
+        schema.contains,
+        schemaPath,
+        dataPath,
+        errors,
+        base,
+        evaluated,
+      );
     }
 
     if (schema.uniqueItems === true) {
@@ -955,25 +1304,119 @@ export class TreeValidator {
     }
   }
 
+  /**
+   * contains, with minContains and maxContains (2020-12 Core, section
+   * 10.3.1.3; Validation, sections 6.4.4 and 6.4.5): how many items are
+   * valid against the schema. The items that are count as evaluated.
+   * Whether one item matches is not an error of the item, so the errors
+   * of the items are not reported; one leaf on the array gives the count.
+   */
+  private validateContains(
+    data: unknown[],
+    schema: Schema,
+    contains: Schema | boolean,
+    schemaPath: PointerPath,
+    dataPath: string[],
+    errors: ValidationNode[],
+    base: string,
+    evaluated: Evaluation | undefined,
+  ): void {
+    const min = schema.minContains ?? 1;
+    const max = schema.maxContains;
+    // Every item has to be tried when the count is bounded above or the
+    // matches are evaluated items; otherwise up to `min` matches.
+    const countAll = max !== undefined || evaluated !== undefined;
+    const containsPath: PointerPath = [...schemaPath, "contains"];
+    let matches = 0;
+    for (let i = 0; i < data.length; i++) {
+      if (!countAll && matches >= min) break;
+      const itemErrors: ValidationNode[] = [];
+      this.validateSchema(
+        data[i],
+        contains,
+        containsPath,
+        [...dataPath, String(i)],
+        itemErrors,
+        base,
+        { arrayItem: true },
+        undefined,
+      );
+      if (itemErrors.length > 0) continue;
+      matches++;
+      evaluated?.indices.add(i);
+    }
+
+    if (matches < min) {
+      errors.push({
+        valid: false,
+        keyword: schema.minContains !== undefined ? "minContains" : "contains",
+        path: dataPath,
+        schemaPath: formatFragmentPointer(schemaPath),
+        expected: min,
+        actual: matches,
+        message:
+          `Array has ${matches} items that match contains. At least ${min} must`,
+      });
+    }
+    if (max !== undefined && matches > max) {
+      errors.push({
+        valid: false,
+        keyword: "maxContains",
+        path: dataPath,
+        schemaPath: formatFragmentPointer(schemaPath),
+        expected: max,
+        actual: matches,
+        message:
+          `Array has ${matches} items that match contains. At most ${max} may`,
+      });
+    }
+  }
+
   // ── Composition ──────────────────────────────────────────────────
+
+  /**
+   * Which variants' evaluations count: those of the variants that hold,
+   * when the composition holds; all of them when it fails (see
+   * `Evaluation`).
+   */
+  private static addVariantEvaluations(
+    evaluation: Evaluation | undefined,
+    variants: { node: ValidationNode; evaluation: Evaluation | undefined }[],
+    holds: boolean,
+  ): void {
+    if (evaluation === undefined) return;
+    for (const variant of variants) {
+      if (variant.evaluation === undefined) continue;
+      if (holds && !variant.node.valid) continue;
+      evaluation.add(variant.evaluation);
+    }
+  }
 
   private validateOneOf(
     data: unknown,
-    variants: Schema[],
+    variants: (Schema | boolean)[],
     schemaPath: PointerPath,
     dataPath: string[],
     errors: ValidationNode[],
     base: string,
     context: ValueContext,
+    evaluation: Evaluation | undefined,
   ): void {
     const variantResults: ValidationNode[] = [];
+    const evaluations: {
+      node: ValidationNode;
+      evaluation: Evaluation | undefined;
+    }[] = [];
 
     for (let i = 0; i < variants.length; i++) {
       const variant = variants[i];
-      if (!variant) continue;
+      if (variant === undefined) continue;
 
       const variantPath: PointerPath = [...schemaPath, "oneOf", String(i)];
       const variantErrors: ValidationNode[] = [];
+      const variantEvaluation = evaluation !== undefined
+        ? new Evaluation()
+        : undefined;
       this.validateSchema(
         data,
         variant,
@@ -982,6 +1425,7 @@ export class TreeValidator {
         variantErrors,
         base,
         context,
+        variantEvaluation,
       );
 
       const valid = variantErrors.length === 0;
@@ -993,9 +1437,15 @@ export class TreeValidator {
         children: variantErrors.length > 0 ? variantErrors : undefined,
       };
       variantResults.push(variantNode);
+      evaluations.push({ node: variantNode, evaluation: variantEvaluation });
     }
 
     const matchCount = variantResults.filter((v) => v.valid).length;
+    TreeValidator.addVariantEvaluations(
+      evaluation,
+      evaluations,
+      matchCount === 1,
+    );
 
     // Exactly one match → valid (standard oneOf)
     if (matchCount === 1) return;
@@ -1014,21 +1464,29 @@ export class TreeValidator {
 
   private validateAnyOf(
     data: unknown,
-    variants: Schema[],
+    variants: (Schema | boolean)[],
     schemaPath: PointerPath,
     dataPath: string[],
     errors: ValidationNode[],
     base: string,
     context: ValueContext,
+    evaluation: Evaluation | undefined,
   ): void {
     const variantResults: ValidationNode[] = [];
+    const evaluations: {
+      node: ValidationNode;
+      evaluation: Evaluation | undefined;
+    }[] = [];
 
     for (let i = 0; i < variants.length; i++) {
       const variant = variants[i];
-      if (!variant) continue;
+      if (variant === undefined) continue;
 
       const variantPath: PointerPath = [...schemaPath, "anyOf", String(i)];
       const variantErrors: ValidationNode[] = [];
+      const variantEvaluation = evaluation !== undefined
+        ? new Evaluation()
+        : undefined;
       this.validateSchema(
         data,
         variant,
@@ -1037,19 +1495,23 @@ export class TreeValidator {
         variantErrors,
         base,
         context,
+        variantEvaluation,
       );
 
       const valid = variantErrors.length === 0;
-      variantResults.push({
+      const variantNode: ValidationNode = {
         valid,
         path: dataPath,
         schemaPath: formatFragmentPointer(variantPath),
         variantIndex: i,
         children: variantErrors.length > 0 ? variantErrors : undefined,
-      });
+      };
+      variantResults.push(variantNode);
+      evaluations.push({ node: variantNode, evaluation: variantEvaluation });
     }
 
     const hasMatch = variantResults.some((v) => v.valid);
+    TreeValidator.addVariantEvaluations(evaluation, evaluations, hasMatch);
 
     if (hasMatch) return;
 
@@ -1066,20 +1528,23 @@ export class TreeValidator {
 
   private validateAllOf(
     data: unknown,
-    subschemas: Schema[],
+    subschemas: (Schema | boolean)[],
     schemaPath: PointerPath,
     dataPath: string[],
     errors: ValidationNode[],
     base: string,
     context: ValueContext,
+    evaluation: Evaluation | undefined,
   ): void {
     const childResults: ValidationNode[] = [];
     let allValid = true;
 
     for (let i = 0; i < subschemas.length; i++) {
       const sub = subschemas[i];
-      if (sub === undefined || sub === null) continue;
+      if (sub === undefined) continue;
 
+      // Every member records into the same evaluation: when one fails, so
+      // does the allOf (see `Evaluation`).
       const subPath: PointerPath = [...schemaPath, "allOf", String(i)];
       const subErrors: ValidationNode[] = [];
       this.validateSchema(
@@ -1090,6 +1555,7 @@ export class TreeValidator {
         subErrors,
         base,
         context,
+        evaluation,
       );
 
       const valid = subErrors.length === 0;
@@ -1117,6 +1583,63 @@ export class TreeValidator {
   }
 
   // ── $ref resolution ──────────────────────────────────────────────
+
+  /**
+   * Apply the schema `ref` names to `data`, at the location the schema is
+   * at and with the base URI there. A reference that does not resolve
+   * states no constraint: the startup analysis reports it (E1004). What
+   * the schema it names would evaluate is not known.
+   */
+  private applyRef(
+    data: unknown,
+    ref: string,
+    dataPath: string[],
+    errors: ValidationNode[],
+    base: string,
+    context: ValueContext,
+    evaluation: Evaluation | undefined,
+  ): void {
+    const target = this.followRef(ref, base);
+    if (target === undefined) {
+      evaluation?.unknown();
+      return;
+    }
+    const refPath: PointerPath = parseFragmentPointer(target.pointer);
+    if (typeof target.schema === "boolean") {
+      this.validateSchema(
+        data,
+        target.schema,
+        refPath,
+        dataPath,
+        errors,
+        target.base,
+        context,
+        evaluation,
+      );
+      return;
+    }
+    if (!this.enterRef(target.schema, data, dataPath.length)) {
+      // The application in progress records what the schema evaluates,
+      // possibly elsewhere than here. Nothing may be called unevaluated
+      // for want of it.
+      evaluation?.unknown();
+      return;
+    }
+    try {
+      this.validateSchema(
+        data,
+        target.schema,
+        refPath,
+        dataPath,
+        errors,
+        target.base,
+        context,
+        evaluation,
+      );
+    } finally {
+      this.leaveRef(target.schema);
+    }
+  }
 
   /**
    * Resolve a $ref against `base`, and keep resolving while the result is
@@ -1199,6 +1722,35 @@ export class TreeValidator {
 }
 
 // ── Utilities ──────────────────────────────────────────────────────
+
+/**
+ * Why a property name failed `propertyNames`, from the first leaf of its
+ * validation, as the end of a sentence.
+ */
+function describeNameFailure(leaf: ValidationNode): string {
+  switch (leaf.keyword) {
+    case "maxLength":
+      return `longer than ${String(leaf.expected)} characters`;
+    case "minLength":
+      return `shorter than ${String(leaf.expected)} characters`;
+    case "enum":
+      return `not one of ${JSON.stringify(leaf.expected)}`;
+    case "const":
+      return `not ${JSON.stringify(leaf.expected)}`;
+    case "format":
+      return `not a valid ${String(leaf.expected)}`;
+    case "false":
+      return "no property name is allowed";
+    case "type": {
+      const types = Array.isArray(leaf.expected)
+        ? leaf.expected.join(" or ")
+        : String(leaf.expected);
+      return `a property name is a string, and the schema requires ${types}`;
+    }
+    default:
+      return `it fails ${leaf.keyword ?? "the schema"}`;
+  }
+}
 
 function getJsonType(value: unknown): string {
   if (value === null) return "null";
