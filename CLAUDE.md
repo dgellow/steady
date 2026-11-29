@@ -3,6 +3,24 @@
 OpenAPI 3 mock server built with Deno. Validates SDKs against OpenAPI specs with
 clear error attribution (SDK bug vs spec issue).
 
+## Start here: Linear
+
+Project management, design and principles live in the Linear project
+[Steady](https://linear.app/sam-dgellow/project/steady-9693ac6d326e), not in
+this repository. Read these before any change:
+
+- [Steady: principles](https://linear.app/sam-dgellow/document/steady-principles-8f1da0adf01e):
+  the quality bar for every decision (correctness, user experience, performance;
+  root causes over symptoms; the spirit of OpenAPI; Zig zen).
+- [Steady: vision and model](https://linear.app/sam-dgellow/document/steady-vision-and-model-7ace4746ff66):
+  what Steady is for, the transport-layer model, attribution, non-goals.
+- The project's other documents (designs) and its issues, milestones and status
+  updates: the current state of the work.
+
+Keep Linear up to date as you work: issue status, findings as comments, new
+issues for new defects, and project updates. Do not copy their content into this
+file; link to it.
+
 ## Commands
 
 **ALWAYS use the scripts in `scripts/` directory.

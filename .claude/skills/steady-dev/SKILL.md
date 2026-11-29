@@ -5,6 +5,9 @@ description: How to work on the Steady project
 
 # Working on Steady
 
+The principles, the vision and the state of the work are in Linear. See "Start
+here: Linear" in `CLAUDE.md`. This skill does not repeat them.
+
 ## What Steady Is
 
 Steady is an OpenAPI mock server that answers one question: **can this SDK be
