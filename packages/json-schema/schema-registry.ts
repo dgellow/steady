@@ -273,6 +273,12 @@ const MS_PER_YEAR = 365 * 24 * 60 * 60 * 1000;
 /** Generated date and date-time values lie in the year before this. */
 const GENERATED_INSTANTS_END = Date.UTC(2026, 0, 1);
 
+/**
+ * Lengths a generated string is drawn from, within the schema's
+ * `minLength` and `maxLength`.
+ */
+const GENERATED_STRING_LENGTH = [1, 10] as const;
+
 export class RegistryResponseGenerator {
   private visited = new Set<FragmentPointer>();
   private initialSeed: number;
@@ -649,11 +655,31 @@ export class RegistryResponseGenerator {
       if (formatted !== null) return formatted;
     }
 
-    const minLength = schema.minLength ?? 1;
-    const maxLength = schema.maxLength ?? 10;
-    const length = minLength +
-      Math.floor(this.random() * (maxLength - minLength + 1));
+    const length = this.sizeWithin(
+      GENERATED_STRING_LENGTH,
+      schema.minLength,
+      schema.maxLength,
+    );
     return this.randomString(length);
+  }
+
+  /**
+   * The length of a generated string or array: drawn from `desired`
+   * within the schema's bounds. A bound is a limit, not a size to aim
+   * for: `maxLength: 2147483647` does not ask for a long string. When the
+   * bounds exclude the whole desired range, the nearest bound.
+   */
+  private sizeWithin(
+    desired: readonly [number, number],
+    min: number | undefined,
+    max: number | undefined,
+  ): number {
+    const [desiredMin, desiredMax] = desired;
+    if (min !== undefined && min > desiredMax) return min;
+    if (max !== undefined && max < desiredMin) return max;
+    const lo = Math.max(desiredMin, min ?? 0);
+    const hi = Math.min(desiredMax, max ?? Infinity);
+    return lo + Math.floor(this.random() * (hi - lo + 1));
   }
 
   /**
@@ -707,22 +733,13 @@ export class RegistryResponseGenerator {
   }
 
   private generateArray(schema: Schema, base: string): unknown[] {
-    // Schema bounds win over generator options. Options are defaults
-    // for schemas that are silent; they are not overrides for schemas
-    // that speak. When schema and option disagree, schema wins and the
-    // other side is clamped so `min <= max` still holds.
-    let minItems = schema.minItems ?? this.arrayMin;
-    let maxItems = schema.maxItems ?? this.arrayMax;
-    if (schema.minItems !== undefined && minItems > maxItems) {
-      maxItems = minItems;
-    }
-    if (schema.maxItems !== undefined && maxItems < minItems) {
-      minItems = maxItems;
-    }
-
-    const length = minItems <= 0
-      ? 0
-      : minItems + Math.floor(this.random() * (maxItems - minItems + 1));
+    // The generator options give the size; the schema's bounds limit it.
+    // Where they exclude every size the options allow, the schema wins.
+    const length = this.sizeWithin(
+      [this.arrayMin, this.arrayMax],
+      schema.minItems,
+      schema.maxItems,
+    );
 
     const array: unknown[] = [];
 
