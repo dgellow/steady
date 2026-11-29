@@ -949,7 +949,13 @@ Controls what issues affect the exit code.
 | --------- | ---------------------------------------------- |
 | 0         | Passed — No SDK issues                         |
 | 1         | Failed — SDK has structural issues             |
+| 2         | Usage: the command line is wrong               |
 | 3         | Error — Steady itself failed (bad spec, crash) |
+
+`src/exit-code.ts` implements this table. An SDK issue counts whether the
+request was rejected or served; a response the spec defines with status 400 or
+more is not a failure; an internal error answered to a request is 3.
+`steady validate` exits 1 for a spec diagnostic of severity error.
 
 **Note:** Exit code 2 (ambiguous/review) from the design doc is **removed**.
 Ambiguous issues are reported but do not warrant a special exit code. Users who
