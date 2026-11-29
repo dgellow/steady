@@ -143,6 +143,12 @@ Deno.test("commands", () => {
   assertEquals(command(["validate", "a.yaml"]), {
     kind: "validate",
     args: ["a.yaml"],
+    criteria: { failOnAmbiguous: false, failOnWarnings: false },
+  });
+  assertEquals(command(["validate", "--fail-on-warnings", "a.yaml"]), {
+    kind: "validate",
+    args: ["a.yaml"],
+    criteria: { failOnAmbiguous: false, failOnWarnings: true },
   });
   assertEquals(command(["explain", "E3009"]), {
     kind: "explain",

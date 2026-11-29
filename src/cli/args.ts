@@ -13,6 +13,7 @@ import { closestString } from "@std/text/closest-string";
 import { levenshteinDistance } from "@std/text/levenshtein-distance";
 import type { LogLevel } from "../logging/mod.ts";
 import { type Bounds, readInteger, SETTING_BOUNDS } from "../settings.ts";
+import type { FailCriteria } from "../exit-code.ts";
 import {
   isValidArrayFormat,
   isValidObjectFormat,
@@ -53,7 +54,7 @@ export interface ServeOptions {
 export type Command =
   | { kind: "help" }
   | { kind: "version" }
-  | { kind: "validate"; args: string[] }
+  | { kind: "validate"; args: string[]; criteria: FailCriteria }
   | { kind: "explain"; args: string[] }
   | {
     kind: "serve";
@@ -145,7 +146,16 @@ export function readCommandLine(
   if (args.help || args._.length === 0) return done({ kind: "help" });
 
   const [first, ...rest] = args._.map(String);
-  if (first === "validate") return done({ kind: "validate", args: rest });
+  if (first === "validate") {
+    return done({
+      kind: "validate",
+      args: rest,
+      criteria: {
+        failOnAmbiguous: args["fail-on-ambiguous"],
+        failOnWarnings: args["fail-on-warnings"],
+      },
+    });
+  }
   if (first === "explain") return done({ kind: "explain", args: rest });
   if (first === undefined) return done({ kind: "help" });
   if (rest.length > 0) {

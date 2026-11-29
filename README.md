@@ -64,8 +64,8 @@ Options:
   -q, --quiet              Suppress per-request logging
   --reject-on-sdk-error    Return 400 for SDK issues (default: true;
                            --reject-on-sdk-error=false serves them)
-  --fail-on-ambiguous      Exit 1 if any ambiguous diagnostics found (CI mode)
-  --fail-on-warnings       Exit 1 if any warning-level diagnostics found (CI mode)
+  --fail-on-ambiguous      Exit 1 on an ambiguous diagnostic (CI mode)
+  --fail-on-warnings       Exit 1 on a warning or error, at startup too (CI mode)
   --no-color               Disable colored output (also respects NO_COLOR env)
   -h, --help               Show help
   --version                Show version number
@@ -87,6 +87,24 @@ Streaming Options:
   --stream-interval=<n>        Interval between items in ms (default: 100)
 
 An unknown option or an invalid value stops steady with an error that names it.
+```
+
+### Exit Codes
+
+```
+Exit codes:
+  0  passed
+  1  an SDK issue in a request, rejected or served; with --fail-on-ambiguous
+     also an ambiguous diagnostic, with --fail-on-warnings also a warning or
+     error, at startup or in a request (steady validate: see its help)
+  2  the command line is wrong (an unknown option, an invalid value)
+  3  Steady failed: the spec cannot be loaded, or a request got an internal
+     error. A response the spec defines with status 400 or more is not a
+     failure.
+
+steady validate exits 0 when the spec has no diagnostic of severity error, 1
+when it has one (with --fail-on-warnings also a warning), 3 when it cannot be
+loaded.
 ```
 
 ### Query Parameter Serialization

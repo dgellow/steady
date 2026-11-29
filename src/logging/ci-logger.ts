@@ -71,7 +71,7 @@ export class CILogger extends BaseLogger {
 
   shutdown(event: ShutdownEvent): void {
     const { session, topIssues, coverage } = event;
-    const passed = session.failedCount === 0;
+    const passed = session.exitCode === 0;
     const verdict = passed ? "PASSED" : "FAILED";
 
     console.log("");

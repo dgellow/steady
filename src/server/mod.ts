@@ -74,7 +74,8 @@ export class MockServer {
   private serverFinished: Promise<void> | null = null;
   private startTime: Date = new Date();
   private requestCount = 0;
-  private failedCount = 0;
+  /** Requests Steady answered with an internal error (500). */
+  private internalErrorCount = 0;
 
   // Unified router: pre-compiled routes with query disambiguation
   private router: Router;
@@ -183,15 +184,20 @@ export class MockServer {
 
     // Handle graceful shutdown
     const handleShutdownSignal = () => {
+      const exitCode = computeExitCode(
+        this.internalErrorCount,
+        this.config,
+        this.collector,
+      );
       logShutdown(
         this.logger,
         this.collector,
         this.startTime,
         this.requestCount,
-        this.failedCount,
+        exitCode,
       );
       this.stop();
-      Deno.exit(computeExitCode(this.failedCount, this.config, this.collector));
+      Deno.exit(exitCode);
     };
     // Handle common shutdown signals
     for (const signal of ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"] as const) {
@@ -294,7 +300,6 @@ export class MockServer {
       // Route not found or method not allowed
       const timing = Math.round(performance.now() - startTime);
       this.requestCount++;
-      this.failedCount++;
 
       const routeDiags = routeResult.diagnostics;
 
@@ -453,7 +458,6 @@ export class MockServer {
 
       // If --reject-on-sdk-error is active and diagnostics found SDK issues, return 400
       if (hasSdkIssues && rejectOnSdkError) {
-        this.failedCount++;
         const timing = Math.round(performance.now() - startTime);
 
         logRequestEvent(this.config, this.logger, {
@@ -536,11 +540,6 @@ export class MockServer {
       const timing = Math.round(performance.now() - startTime);
       const { status } = selected;
 
-      // Track failed responses
-      if (status >= 400) {
-        this.failedCount++;
-      }
-
       const responseWarning = nullBodyStripped
         ? "null-body-stripped"
         : minimal
@@ -566,7 +565,7 @@ export class MockServer {
     } catch (error) {
       const timing = Math.round(performance.now() - startTime);
       this.requestCount++;
-      this.failedCount++;
+      this.internalErrorCount++;
 
       // 500 - internal error
       logRequestEvent(this.config, this.logger, {

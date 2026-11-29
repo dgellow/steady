@@ -40,25 +40,25 @@ function sessionWith(...codes: ECode[]): DiagnosticCollector {
   return collector;
 }
 
+// The rules are tested in src/exit-code.test.ts; these check what
+// computeExitCode reads from the session.
+
 Deno.test("computeExitCode: a clean session exits with 0", () => {
   assertEquals(computeExitCode(0, config(), new DiagnosticCollector()), 0);
 });
 
-Deno.test("computeExitCode: any failed request exits with 1, whatever the flags", () => {
-  assertEquals(computeExitCode(1, config(), new DiagnosticCollector()), 1);
-  assertEquals(
-    computeExitCode(
-      3,
-      config({ failOnAmbiguous: false, failOnWarnings: false }),
-      new DiagnosticCollector(),
-    ),
-    1,
-  );
+Deno.test("computeExitCode: an internal error exits with 3", () => {
+  assertEquals(computeExitCode(1, config(), new DiagnosticCollector()), 3);
+});
+
+Deno.test("computeExitCode: an SDK issue in a request exits with 1, served or not", () => {
+  const served = new DiagnosticCollector();
+  served.addRuntimeDiagnostics([diagnostic("E3007")], "post", "/x", false);
+  assertEquals(computeExitCode(0, config(), served), 1);
 });
 
 Deno.test("computeExitCode: content notes never change the exit code", () => {
   const session = sessionWith("E4003", "E4007");
-  assertEquals(computeExitCode(0, config(), session), 0);
   assertEquals(
     computeExitCode(
       0,
@@ -69,40 +69,12 @@ Deno.test("computeExitCode: content notes never change the exit code", () => {
   );
 });
 
-Deno.test("computeExitCode: ambiguous diagnostics fail the session only with --fail-on-ambiguous", () => {
-  // E3015 is ambiguous with severity info, so --fail-on-warnings does not
-  // apply to it and the two flags can be told apart.
-  const session = sessionWith("E3015");
-  assertEquals(computeExitCode(0, config(), session), 0);
-  assertEquals(
-    computeExitCode(0, config({ failOnWarnings: true }), session),
-    0,
-  );
-  assertEquals(
-    computeExitCode(0, config({ failOnAmbiguous: true }), session),
-    1,
-  );
-});
-
-Deno.test("computeExitCode: warnings fail the session only with --fail-on-warnings", () => {
-  // E5003 is ambiguous with severity warning.
-  const session = sessionWith("E5003");
-  assertEquals(computeExitCode(0, config(), session), 0);
-  assertEquals(
-    computeExitCode(0, config({ failOnWarnings: true }), session),
-    1,
-  );
-});
-
-Deno.test("computeExitCode: startup diagnostics do not count as session results", () => {
+Deno.test("computeExitCode: startup warnings count under --fail-on-warnings", () => {
   const collector = new DiagnosticCollector();
-  collector.setStaticDiagnostics([diagnostic("E1016"), diagnostic("E1019")]);
+  collector.setStaticDiagnostics([diagnostic("E1005")]);
+  assertEquals(computeExitCode(0, config(), collector), 0);
   assertEquals(
-    computeExitCode(
-      0,
-      config({ failOnAmbiguous: true, failOnWarnings: true }),
-      collector,
-    ),
-    0,
+    computeExitCode(0, config({ failOnWarnings: true }), collector),
+    1,
   );
 });
