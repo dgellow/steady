@@ -16,6 +16,11 @@ import type {
 import { Router, type RoutingRequest } from "./router.ts";
 import { compilePathPattern, matchCompiledPath } from "./path-matcher.ts";
 
+/** A router for these paths, built the way the server builds it. */
+function routerFor(paths: PathsObject): Router {
+  return new Router({ paths });
+}
+
 const OP: OperationObject = { responses: { "200": { description: "OK" } } };
 
 /** What a match is reduced to for comparison. */
@@ -145,7 +150,7 @@ Deno.test("Router: the index picks the same template as a linear scan", () => {
       if (!item.get && !item.post && !item.delete) item.get = OP;
       paths[pattern] = item;
     }
-    const router = new Router(paths);
+    const router = routerFor(paths);
 
     for (let i = 0; i < 60; i++) {
       const length = 1 + Math.floor(random() * 3);
@@ -173,7 +178,7 @@ Deno.test("Router: matching does not slow down with the number of paths", () => 
   for (let i = 0; i < total; i++) {
     paths[`/r${i}/{id}/sub`] = { get: OP };
   }
-  const router = new Router(paths);
+  const router = routerFor(paths);
 
   const requests = 2000;
   const start = performance.now();

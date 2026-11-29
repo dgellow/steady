@@ -205,7 +205,7 @@ function getDiagnosticCodes(response: Response): string[] {
 function createPathMatcher(
   spec: { paths: import("@steady/openapi").PathsObject },
 ): PathMatcher {
-  const router = new Router(spec.paths);
+  const router = new Router(spec);
   return (path, method) => {
     const result = router.match({ path, method });
     return result.matched ? result.pathPattern : null;

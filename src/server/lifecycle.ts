@@ -10,7 +10,7 @@ import type { DiagnosticCollector } from "../diagnostics/collector.ts";
 import type { SessionStore } from "../session/store.ts";
 import type { PipelineTimer } from "../timing.ts";
 import type { HttpMethod } from "../types.ts";
-import type { PathItemObject } from "@steady/openapi";
+import { type PathItemObject, readPaths } from "@steady/openapi";
 
 /**
  * Log startup event
@@ -31,9 +31,9 @@ export function logStartup(
 
   // Build full endpoint list and pass to collector
   const allEndpoints: string[] = [];
-  for (const [pattern, pathItem] of Object.entries(spec.paths)) {
-    for (const method of getMethodsForPath(pathItem)) {
-      allEndpoints.push(`${method.toUpperCase()} ${pattern}`);
+  for (const { template, item } of readPaths(spec).entries) {
+    for (const method of getMethodsForPath(item)) {
+      allEndpoints.push(`${method.toUpperCase()} ${template}`);
     }
   }
   collector.setAllEndpoints(allEndpoints);

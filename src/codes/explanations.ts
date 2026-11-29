@@ -151,7 +151,12 @@ const EXPLANATIONS: Record<ECode, Explanation> = {
       "In OpenAPI 3.0, keywords placed alongside a $ref are silently\n" +
       "ignored per the JSON Reference specification. Only the $ref is\n" +
       "processed. Sibling keywords like description, nullable, or\n" +
-      "additional properties have no effect.",
+      "additional properties have no effect.\n" +
+      "\n" +
+      "In 3.0 and 3.1, a Path Item may hold a $ref and fields of its own.\n" +
+      "A field that the referenced Path Item also has is undefined by\n" +
+      "OpenAPI; Steady uses the referenced one and reports the field\n" +
+      "beside the $ref. Fields only beside the $ref are used.",
     reasoning: "This is a spec issue. The spec author likely intended those\n" +
       "sibling keywords to take effect, but they're invisible to any\n" +
       "compliant 3.0 parser. In OpenAPI 3.1 (which uses JSON Schema),\n" +
@@ -613,6 +618,24 @@ const EXPLANATIONS: Record<ECode, Explanation> = {
       "describes it: requestBody.content, responses.*.content, security,\n" +
       "or the encoding's contentType.",
     seeAlso: ["E1007"],
+  },
+
+  E1027: {
+    description:
+      "A key of paths is neither a path template nor an extension. The\n" +
+      'Paths Object (OpenAPI 3.0.3 and 3.1.0) says a field name "MUST\n' +
+      'begin with a forward slash (/)"; keys starting with x- are\n' +
+      "extensions. A request path always starts with /, so the\n" +
+      "operations under such a key are never reached.",
+    reasoning:
+      "This is a spec issue. The key was probably meant as a path and\n" +
+      "lost its leading slash. Steady does not route it, and does not\n" +
+      "list it among the available paths.",
+    example: "  paths:\n" +
+      "    users:                   # should be /users\n" +
+      "      get: ...",
+    fix: 'Start the key with "/", e.g. "/users".',
+    seeAlso: ["E1021"],
   },
 
   // ── E2xxx: Routing ──────────────────────────────────────────────────

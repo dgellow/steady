@@ -9,10 +9,12 @@
 import type {
   ComponentsObject,
   OpenAPIRaw,
+  OperationObject,
   ReferenceTarget,
   ShapeProblem,
 } from "@steady/openapi";
 import {
+  followReference,
   type HeaderDeclaration,
   indexDocument,
   isIgnoredHeader,
@@ -20,6 +22,8 @@ import {
   isNullBodyStatus,
   isRedirectStatus,
   parseResponseKey,
+  type PathsReading,
+  readPaths,
   type ReferenceResolution,
   resolveReference,
   selectResponse,
@@ -40,7 +44,7 @@ import type { Diagnostic, DiagnosticDisplay } from "../diagnostic.ts";
 import { type ECode, getCode, hasCode } from "../codes/registry.ts";
 import { getMediaType } from "../media-type.ts";
 import type { PipelineTimer } from "../timing.ts";
-import { HTTP_METHODS } from "../types.ts";
+import { HTTP_METHODS, type HttpMethod } from "../types.ts";
 
 // ── Public interface ────────────────────────────────────────────────
 
@@ -86,15 +90,17 @@ export function analyzeSpec(
   timer?.stop("metadata");
 
   timer?.start("structural");
-  diagnostics.push(...checkFragmentInPath(spec));
-  diagnostics.push(...checkMultipleQuestionMarks(spec));
-  diagnostics.push(...checkQuestionMarkInParams(spec));
-  diagnostics.push(...checkDuplicatePathPatterns(spec));
-  diagnostics.push(...checkDuplicatePathParamNames(spec));
-  diagnostics.push(...checkResponses(spec));
+  const paths = readPaths(spec);
+  diagnostics.push(...checkPathKeys(paths));
+  diagnostics.push(...checkFragmentInPath(paths));
+  diagnostics.push(...checkMultipleQuestionMarks(paths));
+  diagnostics.push(...checkQuestionMarkInParams(spec, paths));
+  diagnostics.push(...checkDuplicatePathPatterns(paths));
+  diagnostics.push(...checkDuplicatePathParamNames(paths));
+  diagnostics.push(...checkResponses(spec, paths));
   diagnostics.push(...checkInvalidComponentNames(spec));
-  diagnostics.push(...checkUnconventionalRequestBody(spec));
-  diagnostics.push(...checkInvalidContentTypeKeys(spec));
+  diagnostics.push(...checkUnconventionalRequestBody(paths));
+  diagnostics.push(...checkInvalidContentTypeKeys(spec, paths));
   timer?.stop("structural");
 
   // Single tree walk collects $ref info and schema pointers
@@ -135,6 +141,36 @@ export function analyzeSpec(
 }
 
 // ── Utilities ───────────────────────────────────────────────────────
+
+/** An operation of a path template, with where it is in the document. */
+interface LocatedOperation {
+  template: string;
+  method: HttpMethod;
+  operation: OperationObject;
+  /** In a referenced Path Item, this is not under the template. */
+  at: PointerPath;
+}
+
+/** Every operation of every path template (`readPaths`), in order. */
+function* operationsOf(paths: PathsReading): Generator<LocatedOperation> {
+  for (const entry of paths.entries) {
+    for (const method of HTTP_METHODS) {
+      const operation = entry.item[method];
+      if (!operation) continue;
+      yield {
+        template: entry.template,
+        method,
+        operation,
+        at: entry.fieldPath(method),
+      };
+    }
+  }
+}
+
+/** The path templates (`readPaths`): extensions are not among them. */
+function templatesOf(paths: PathsReading): string[] {
+  return paths.entries.map((entry) => entry.template);
+}
 
 /** Type guard: value is a plain object (not array, not null). */
 function isObject(v: unknown): v is Record<string, unknown> {
@@ -282,12 +318,55 @@ function checkShapeProblems(problems: ShapeProblem[]): Diagnostic[] {
   );
 }
 
+// ── E1027, E1007: the keys and Path Items of the Paths Object ────────
+
+/**
+ * A key of the Paths Object that is neither a template nor an extension
+ * (E1027), and a field beside a Path Item `$ref` that the referenced Path
+ * Item also has (E1007): OpenAPI leaves that undefined, and Steady serves
+ * the referenced one (`readPaths`).
+ */
+function checkPathKeys(paths: PathsReading): Diagnostic[] {
+  const diagnostics: Diagnostic[] = [];
+  for (const key of paths.invalidKeys) {
+    diagnostics.push(
+      specDiagnostic(
+        "E1027",
+        formatFragmentPointer(["paths", key]),
+        `Path ${
+          JSON.stringify(key)
+        } does not start with "/", so no request reaches it`,
+        {
+          suggestion:
+            `Start the path with "/", e.g. "/${key}". A key of paths is a path template or an extension (x-...)`,
+        },
+      ),
+    );
+  }
+  for (const { template, field, path, usedPath } of paths.shadowed) {
+    diagnostics.push(
+      specDiagnostic(
+        "E1007",
+        formatFragmentPointer(path),
+        `"${field}" beside the $ref of path ${template} is ignored: the referenced Path Item has "${field}" too, and Steady uses that one`,
+        {
+          suggestion:
+            `OpenAPI leaves a field on both sides undefined. Keep "${field}" in one place: here or at ${
+              formatFragmentPointer(usedPath)
+            }`,
+        },
+      ),
+    );
+  }
+  return diagnostics;
+}
+
 // ── E1021: URI fragment in path ──────────────────────────────────────
 
-function checkFragmentInPath(spec: OpenAPIRaw): Diagnostic[] {
+function checkFragmentInPath(paths: PathsReading): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
 
-  for (const path of Object.keys(spec.paths)) {
+  for (const path of templatesOf(paths)) {
     if (path.includes("#")) {
       diagnostics.push(
         specDiagnostic(
@@ -308,10 +387,10 @@ function checkFragmentInPath(spec: OpenAPIRaw): Diagnostic[] {
 
 // ── E1013: Multiple question marks in path ──────────────────────────
 
-function checkMultipleQuestionMarks(spec: OpenAPIRaw): Diagnostic[] {
+function checkMultipleQuestionMarks(paths: PathsReading): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
 
-  for (const path of Object.keys(spec.paths)) {
+  for (const path of templatesOf(paths)) {
     const qCount = path.split("?").length - 1;
     if (qCount > 1) {
       diagnostics.push(
@@ -375,38 +454,24 @@ function resolveParam(
   return null;
 }
 
-function checkQuestionMarkInParams(spec: OpenAPIRaw): Diagnostic[] {
+function checkQuestionMarkInParams(
+  spec: OpenAPIRaw,
+  paths: PathsReading,
+): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
-
-  for (const [path, pathItem] of Object.entries(spec.paths)) {
-    if (!pathItem) continue;
-
-    // Path-level parameters
-    if (pathItem.parameters) {
-      for (const param of pathItem.parameters) {
-        const resolved = resolveParam(spec, param);
-        if (!resolved) continue;
-        diagnostics.push(
-          ...checkParamForQuestionMark(resolved, path, undefined),
-        );
-      }
+  const check = (list: unknown[] | undefined, at: PointerPath) => {
+    for (const param of list ?? []) {
+      const resolved = resolveParam(spec, param);
+      if (!resolved) continue;
+      diagnostics.push(...checkParamForQuestionMark(resolved, at));
     }
+  };
 
-    // Operation-level parameters
-    for (const method of HTTP_METHODS) {
-      const operation = pathItem[method];
-      if (!operation) continue;
-
-      if (operation.parameters) {
-        for (const param of operation.parameters) {
-          const resolved = resolveParam(spec, param);
-          if (!resolved) continue;
-          diagnostics.push(
-            ...checkParamForQuestionMark(resolved, path, method),
-          );
-        }
-      }
-    }
+  for (const entry of paths.entries) {
+    check(entry.item.parameters, entry.fieldPath("parameters"));
+  }
+  for (const { operation, at } of operationsOf(paths)) {
+    check(operation.parameters, [...at, "parameters"]);
   }
 
   return diagnostics;
@@ -414,14 +479,10 @@ function checkQuestionMarkInParams(spec: OpenAPIRaw): Diagnostic[] {
 
 function checkParamForQuestionMark(
   param: ResolvedParamInfo,
-  path: string,
-  method: string | undefined,
+  listPath: PointerPath,
 ): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
-  const basePath: PointerPath = method
-    ? ["paths", path, method, "parameters"]
-    : ["paths", path, "parameters"];
-  const pointer = formatFragmentPointer(basePath);
+  const pointer = formatFragmentPointer(listPath);
 
   if (param.name.includes("?")) {
     diagnostics.push(
@@ -460,11 +521,11 @@ function checkParamForQuestionMark(
 
 // ── E1008: Duplicate path patterns ──────────────────────────────────
 
-function checkDuplicatePathPatterns(spec: OpenAPIRaw): Diagnostic[] {
+function checkDuplicatePathPatterns(paths: PathsReading): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
   const normalized = new Map<string, string[]>();
 
-  for (const path of Object.keys(spec.paths)) {
+  for (const path of templatesOf(paths)) {
     const norm = path.replace(/\{[^}]+\}/g, "{*}");
     const existing = normalized.get(norm);
     if (existing) {
@@ -474,18 +535,18 @@ function checkDuplicatePathPatterns(spec: OpenAPIRaw): Diagnostic[] {
     }
   }
 
-  for (const [_norm, paths] of normalized) {
-    if (paths.length > 1) {
+  for (const [_norm, conflicting] of normalized) {
+    if (conflicting.length > 1) {
       diagnostics.push(
         specDiagnostic(
           "E1008",
           "#/paths",
-          `Conflicting path patterns: ${paths.join(", ")}`,
+          `Conflicting path patterns: ${conflicting.join(", ")}`,
           {
             suggestion:
               "These paths match the same URL patterns. Routing will use first match",
             display: {
-              context: paths.map((p) => ({ text: p })),
+              context: conflicting.map((p) => ({ text: p })),
             },
           },
         ),
@@ -498,10 +559,10 @@ function checkDuplicatePathPatterns(spec: OpenAPIRaw): Diagnostic[] {
 
 // ── E1009: Duplicate path parameter names in template ───────────────
 
-function checkDuplicatePathParamNames(spec: OpenAPIRaw): Diagnostic[] {
+function checkDuplicatePathParamNames(paths: PathsReading): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
 
-  for (const path of Object.keys(spec.paths)) {
+  for (const path of templatesOf(paths)) {
     const paramNames: string[] = [];
     const re = /\{([^}]+)\}/g;
     let match;
@@ -539,162 +600,153 @@ function checkDuplicatePathParamNames(spec: OpenAPIRaw): Diagnostic[] {
  * (`selectResponse`). The router reads them the same way, so what is said
  * here is what a request gets.
  */
-function checkResponses(spec: OpenAPIRaw): Diagnostic[] {
+function checkResponses(
+  spec: OpenAPIRaw,
+  paths: PathsReading,
+): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
 
-  for (const [path, pathItem] of Object.entries(spec.paths)) {
-    if (!pathItem) continue;
+  for (const located of operationsOf(paths)) {
+    const { template, method, operation } = located;
+    const operationName = `${method.toUpperCase()} ${template}`;
+    const responses = operation.responses ?? {};
+    const at = (...segments: string[]) =>
+      formatFragmentPointer([...located.at, "responses", ...segments]);
 
-    for (const method of HTTP_METHODS) {
-      const operation = pathItem[method];
-      if (!operation) continue;
+    // Members other than extensions, and those that name a response.
+    let members = 0;
+    const interim: string[] = [];
 
-      const operationName = `${method.toUpperCase()} ${path}`;
-      const responses = operation.responses ?? {};
-      const at = (...segments: string[]) =>
-        formatFragmentPointer([
-          "paths",
-          path,
-          method,
-          "responses",
-          ...segments,
-        ]);
+    for (const [key, value] of Object.entries(responses)) {
+      const parsed = parseResponseKey(key);
+      if (parsed.kind === "extension") continue;
+      members++;
 
-      // Members other than extensions, and those that name a response.
-      let members = 0;
-      const interim: string[] = [];
-
-      for (const [key, value] of Object.entries(responses)) {
-        const parsed = parseResponseKey(key);
-        if (parsed.kind === "extension") continue;
-        members++;
-
-        if (parsed.kind === "invalid") {
-          diagnostics.push(
-            specDiagnostic(
-              "E1025",
-              at(key),
-              `Response key ${
-                JSON.stringify(key)
-              } on ${operationName} is not a status code, a range or "default"`,
-              {
-                suggestion:
-                  'Use a status code such as "200", a range such as "2XX", or "default". Steady ignores the response under this key',
-              },
-            ),
-          );
-          continue;
-        }
-
-        if (parsed.kind === "range" && parsed.lowercase) {
-          diagnostics.push(
-            specDiagnostic(
-              "E1015",
-              at(key),
-              `Response key ${
-                JSON.stringify(key)
-              } on ${operationName} writes the range in lowercase; OpenAPI defines ranges as ${parsed.range}XX`,
-              {
-                suggestion:
-                  `Steady reads it as the range ${parsed.range}XX, but other tools may not. Write it as "${parsed.range}XX"`,
-              },
-            ),
-          );
-        }
-
-        if (parsed.kind !== "status") continue;
-        const { status } = parsed;
-        if (isInterimStatus(status)) {
-          interim.push(key);
-          continue;
-        }
-
-        const response = resolveIfReference(spec, value);
-        if (!isObject(response)) continue;
-
-        if (isRedirectStatus(status)) {
-          const headers = response.headers;
-          const hasLocation = isObject(headers) &&
-            Object.keys(headers).some((h) => h.toLowerCase() === "location");
-          if (!hasLocation) {
-            diagnostics.push(
-              specDiagnostic(
-                "E1017",
-                at(key),
-                `${key} response on ${operationName} has no Location header. A ${status} redirect names its target in Location (RFC 9110, section 15.4)`,
-                {
-                  suggestion:
-                    "Add a Location header with an example value, e.g. headers: { Location: { schema: { type: string }, example: '/resource/123' } }. Without one, Steady redirects to /_x-steady/redirected.",
-                },
-              ),
-            );
-          }
-        }
-
-        if (isNullBodyStatus(status)) {
-          const content = response.content;
-          if (isObject(content) && Object.keys(content).length > 0) {
-            diagnostics.push(
-              specDiagnostic(
-                "E1018",
-                at(key),
-                `${key} response on ${operationName} defines body content, but HTTP ${status} must not have a body`,
-                {
-                  suggestion:
-                    `Remove the content field from the ${key} response. Steady will strip the body at runtime to avoid crashes`,
-                },
-              ),
-            );
-          }
-        }
-      }
-
-      if (members === 0) {
+      if (parsed.kind === "invalid") {
         diagnostics.push(
           specDiagnostic(
-            "E1010",
-            at(),
-            `Operation ${operationName} has no response definitions`,
+            "E1025",
+            at(key),
+            `Response key ${
+              JSON.stringify(key)
+            } on ${operationName} is not a status code, a range or "default"`,
             {
               suggestion:
-                "Every operation should define at least one response status code",
+                'Use a status code such as "200", a range such as "2XX", or "default". Steady ignores the response under this key',
             },
           ),
         );
         continue;
       }
 
-      const selected = selectResponse(responses);
-      if (selected.key !== null && selected.status >= 400) {
-        const from = selected.key === String(selected.status)
-          ? ""
-          : ` (the ${selected.key} response)`;
+      if (parsed.kind === "range" && parsed.lowercase) {
         diagnostics.push(
           specDiagnostic(
-            "E1019",
-            at(),
-            `${operationName} declares no success response, so Steady answers every valid request with ${selected.status}${from}`,
+            "E1015",
+            at(key),
+            `Response key ${
+              JSON.stringify(key)
+            } on ${operationName} writes the range in lowercase; OpenAPI defines ranges as ${parsed.range}XX`,
             {
               suggestion:
-                "Add the response the operation returns when it succeeds, e.g. 200 or 201",
-            },
-          ),
-        );
-      } else if (selected.key === null && interim.length > 0) {
-        diagnostics.push(
-          specDiagnostic(
-            "E1019",
-            at(),
-            `${operationName} declares only interim responses (${
-              interim.join(", ")
-            }), which are never a final answer, so Steady answers 200 with no content`,
-            {
-              suggestion:
-                "Add the response the operation returns when it succeeds, e.g. 200 or 201",
+                `Steady reads it as the range ${parsed.range}XX, but other tools may not. Write it as "${parsed.range}XX"`,
             },
           ),
         );
       }
+
+      if (parsed.kind !== "status") continue;
+      const { status } = parsed;
+      if (isInterimStatus(status)) {
+        interim.push(key);
+        continue;
+      }
+
+      const response = resolveIfReference(spec, value);
+      if (!isObject(response)) continue;
+
+      if (isRedirectStatus(status)) {
+        const headers = response.headers;
+        const hasLocation = isObject(headers) &&
+          Object.keys(headers).some((h) => h.toLowerCase() === "location");
+        if (!hasLocation) {
+          diagnostics.push(
+            specDiagnostic(
+              "E1017",
+              at(key),
+              `${key} response on ${operationName} has no Location header. A ${status} redirect names its target in Location (RFC 9110, section 15.4)`,
+              {
+                suggestion:
+                  "Add a Location header with an example value, e.g. headers: { Location: { schema: { type: string }, example: '/resource/123' } }. Without one, Steady redirects to /_x-steady/redirected.",
+              },
+            ),
+          );
+        }
+      }
+
+      if (isNullBodyStatus(status)) {
+        const content = response.content;
+        if (isObject(content) && Object.keys(content).length > 0) {
+          diagnostics.push(
+            specDiagnostic(
+              "E1018",
+              at(key),
+              `${key} response on ${operationName} defines body content, but HTTP ${status} must not have a body`,
+              {
+                suggestion:
+                  `Remove the content field from the ${key} response. Steady will strip the body at runtime to avoid crashes`,
+              },
+            ),
+          );
+        }
+      }
+    }
+
+    if (members === 0) {
+      diagnostics.push(
+        specDiagnostic(
+          "E1010",
+          at(),
+          `Operation ${operationName} has no response definitions`,
+          {
+            suggestion:
+              "Every operation should define at least one response status code",
+          },
+        ),
+      );
+      continue;
+    }
+
+    const selected = selectResponse(responses);
+    if (selected.key !== null && selected.status >= 400) {
+      const from = selected.key === String(selected.status)
+        ? ""
+        : ` (the ${selected.key} response)`;
+      diagnostics.push(
+        specDiagnostic(
+          "E1019",
+          at(),
+          `${operationName} declares no success response, so Steady answers every valid request with ${selected.status}${from}`,
+          {
+            suggestion:
+              "Add the response the operation returns when it succeeds, e.g. 200 or 201",
+          },
+        ),
+      );
+    } else if (selected.key === null && interim.length > 0) {
+      diagnostics.push(
+        specDiagnostic(
+          "E1019",
+          at(),
+          `${operationName} declares only interim responses (${
+            interim.join(", ")
+          }), which are never a final answer, so Steady answers 200 with no content`,
+          {
+            suggestion:
+              "Add the response the operation returns when it succeeds, e.g. 200 or 201",
+          },
+        ),
+      );
     }
   }
 
@@ -713,31 +765,26 @@ const UNCONVENTIONAL_BODY_METHODS = new Set([
   "options",
 ]);
 
-function checkUnconventionalRequestBody(spec: OpenAPIRaw): Diagnostic[] {
+function checkUnconventionalRequestBody(paths: PathsReading): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
 
-  for (const [path, pathItem] of Object.entries(spec.paths)) {
-    if (!pathItem) continue;
+  for (const { template, method, operation, at } of operationsOf(paths)) {
+    if (!UNCONVENTIONAL_BODY_METHODS.has(method)) continue;
+    if (!operation.requestBody) continue;
 
-    for (const method of HTTP_METHODS) {
-      if (!UNCONVENTIONAL_BODY_METHODS.has(method)) continue;
-      const operation = pathItem[method];
-      if (!operation?.requestBody) continue;
-
-      const stripped = BODY_STRIPPED_METHODS.has(method);
-      diagnostics.push(
-        specDiagnostic(
-          "E1020",
-          formatFragmentPointer(["paths", path, method, "requestBody"]),
-          `${method.toUpperCase()} ${path} defines a request body. HTTP ${method.toUpperCase()} requests conventionally do not carry a body`,
-          {
-            suggestion: stripped
-              ? `${method.toUpperCase()} request bodies are stripped by the HTTP layer before Steady can read them. Body validation will be skipped. Consider using the QUERY method instead if a request body is required`
-              : "Steady will validate the body if present. No action needed unless this is unintentional",
-          },
-        ),
-      );
-    }
+    const stripped = BODY_STRIPPED_METHODS.has(method);
+    diagnostics.push(
+      specDiagnostic(
+        "E1020",
+        formatFragmentPointer([...at, "requestBody"]),
+        `${method.toUpperCase()} ${template} defines a request body. HTTP ${method.toUpperCase()} requests conventionally do not carry a body`,
+        {
+          suggestion: stripped
+            ? `${method.toUpperCase()} request bodies are stripped by the HTTP layer before Steady can read them. Body validation will be skipped. Consider using the QUERY method instead if a request body is required`
+            : "Steady will validate the body if present. No action needed unless this is unintentional",
+        },
+      ),
+    );
   }
 
   return diagnostics;
@@ -745,98 +792,54 @@ function checkUnconventionalRequestBody(spec: OpenAPIRaw): Diagnostic[] {
 
 // ── E1022: Invalid content type key ─────────────────────────────────
 
-function checkInvalidContentTypeKeys(spec: OpenAPIRaw): Diagnostic[] {
+function checkInvalidContentTypeKeys(
+  spec: OpenAPIRaw,
+  paths: PathsReading,
+): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
+  const suggestion =
+    'Replace with a valid media type like "application/json". The schema under this key is unreachable until fixed';
 
-  for (const [path, pathItem] of Object.entries(spec.paths)) {
-    if (!pathItem) continue;
+  /** E1022 for each invalid key of the content of `holder` (followed). */
+  const check = (
+    holder: unknown,
+    holderPath: PointerPath,
+    where: string,
+  ) => {
+    const followed = followReference(spec, holder, holderPath);
+    if (!followed || !isObject(followed.value)) return;
+    const content = followed.value.content;
+    if (!isObject(content)) return;
+    for (const key of Object.keys(content)) {
+      if (getMediaType(key) !== null) continue;
+      diagnostics.push(
+        specDiagnostic(
+          "E1022",
+          formatFragmentPointer([...followed.path, "content", key]),
+          `Invalid content type key ${JSON.stringify(key)} in ${where}`,
+          { suggestion },
+        ),
+      );
+    }
+  };
 
-    for (const method of HTTP_METHODS) {
-      const operation = pathItem[method];
-      if (!operation) continue;
-
-      // Check requestBody.content keys
-      if (operation.requestBody) {
-        const rb = isObject(operation.requestBody) &&
-            "$ref" in operation.requestBody &&
-            typeof operation.requestBody.$ref === "string"
-          ? resolveLocalRef(spec, operation.requestBody.$ref)
-          : operation.requestBody;
-
-        if (isObject(rb) && isObject(rb.content)) {
-          for (const key of Object.keys(rb.content)) {
-            if (getMediaType(key) === null) {
-              diagnostics.push(
-                specDiagnostic(
-                  "E1022",
-                  formatFragmentPointer([
-                    "paths",
-                    path,
-                    method,
-                    "requestBody",
-                    "content",
-                    key,
-                  ]),
-                  `Invalid content type key ${
-                    JSON.stringify(key)
-                  } in request body for ${method.toUpperCase()} ${path}`,
-                  {
-                    suggestion:
-                      'Replace with a valid media type like "application/json". The schema under this key is unreachable until fixed',
-                  },
-                ),
-              );
-            }
-          }
-        }
-      }
-
-      // Check responses.*.content keys
-      if (operation.responses) {
-        for (
-          const [statusCode, responseOrRef] of Object.entries(
-            operation.responses,
-          )
-        ) {
-          const kind = parseResponseKey(statusCode).kind;
-          if (kind === "extension" || kind === "invalid") continue;
-          const responseObj = isObject(responseOrRef) &&
-              "$ref" in responseOrRef &&
-              typeof responseOrRef.$ref === "string"
-            ? resolveLocalRef(spec, responseOrRef.$ref)
-            : responseOrRef;
-          if (!isObject(responseObj)) continue;
-
-          const content = responseObj.content;
-          if (!isObject(content)) continue;
-
-          for (const key of Object.keys(content)) {
-            if (getMediaType(key) === null) {
-              diagnostics.push(
-                specDiagnostic(
-                  "E1022",
-                  formatFragmentPointer([
-                    "paths",
-                    path,
-                    method,
-                    "responses",
-                    statusCode,
-                    "content",
-                    key,
-                  ]),
-                  `Invalid content type key ${
-                    JSON.stringify(key)
-                  } in ${statusCode} response for ${method.toUpperCase()} ${path}`,
-                  {
-                    suggestion:
-                      'Replace with a valid media type like "application/json". The schema under this key is unreachable until fixed',
-                  },
-                ),
-              );
-            }
-          }
-        }
-      }
+  for (const { template, method, operation, at } of operationsOf(paths)) {
+    const operationName = `${method.toUpperCase()} ${template}`;
+    if (operation.requestBody) {
+      check(
+        operation.requestBody,
+        [...at, "requestBody"],
+        `request body for ${operationName}`,
+      );
+    }
+    for (const [key, response] of Object.entries(operation.responses ?? {})) {
+      const kind = parseResponseKey(key).kind;
+      if (kind === "extension" || kind === "invalid") continue;
+      check(
+        response,
+        [...at, "responses", key],
+        `${key} response for ${operationName}`,
+      );
     }
   }
 

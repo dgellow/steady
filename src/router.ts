@@ -14,11 +14,12 @@
 
 import type {
   OperationObject,
+  PathEntry,
   PathItemObject,
   PathsObject,
   SelectedResponse,
 } from "@steady/openapi";
-import { selectResponse } from "@steady/openapi";
+import { readPaths, selectResponse } from "@steady/openapi";
 import type { Diagnostic, DiagnosticDisplay } from "./diagnostic.ts";
 import { getCode } from "./codes/registry.ts";
 import {
@@ -48,6 +49,8 @@ export interface RouteMatch {
   pathParams: Record<string, string>;
   operation: OperationObject;
   pathItem: PathItemObject;
+  /** The path template's entry: where the operation's fields are. */
+  entry: PathEntry;
   /** The response the mock answers with (`selectResponse`). */
   response: SelectedResponse;
   /** Query keys consumed during route disambiguation (e.g., ["desc"] for /templates?desc=cached_upload). */
@@ -89,6 +92,7 @@ interface CompiledOperation {
 interface CompiledPath {
   pattern: string;
   pathItem: PathItemObject;
+  entry: PathEntry;
   /** The operations of the path item, by method. */
   operations: ReadonlyMap<string, CompiledOperation>;
   segments: PathSegment[];
@@ -194,15 +198,23 @@ function candidateRoutes(
 export class Router {
   private readonly exactRoutes: Map<string, CompiledPath[]>;
   private readonly patternRoutes: TrieNode;
-  private readonly paths: PathsObject;
+  /** The path templates, in document order, for E2001's suggestion. */
+  private readonly templates: readonly string[];
 
-  constructor(paths: PathsObject) {
-    this.paths = paths;
+  /**
+   * The routes of a document's path templates, read by `readPaths`: an
+   * extension under `paths` is not a route, and a referenced Path Item is
+   * routed like an inline one.
+   */
+  constructor(document: { paths: PathsObject }) {
+    const { entries } = readPaths(document);
+    this.templates = entries.map((entry) => entry.template);
 
     const exactRoutes = new Map<string, CompiledPath[]>();
     const patternRoutes: CompiledPath[] = [];
 
-    for (const [pattern, pathItem] of Object.entries(paths)) {
+    for (const entry of entries) {
+      const { template: pattern, item: pathItem } = entry;
       // Parse query string from path if present (e.g., /files?beta=true)
       const queryIndex = pattern.indexOf("?");
       const basePath = queryIndex >= 0 ? pattern.slice(0, queryIndex) : pattern;
@@ -214,9 +226,10 @@ export class Router {
 
       const operations = compileOperations(pathItem);
       if (!basePath.includes("{")) {
-        const entry: CompiledPath = {
+        const compiled: CompiledPath = {
           pattern,
           pathItem,
+          entry,
           operations,
           segments: [],
           segmentCount: 0,
@@ -224,7 +237,7 @@ export class Router {
           rank: 0,
         };
         const existing = exactRoutes.get(basePath) ?? [];
-        existing.push(entry);
+        existing.push(compiled);
         exactRoutes.set(basePath, existing);
       } else {
         const compiled = compilePathPattern(basePath);
@@ -232,6 +245,7 @@ export class Router {
           ...compiled,
           pattern,
           pathItem,
+          entry,
           operations,
           requiredQuery,
           rank: 0,
@@ -310,6 +324,7 @@ export class Router {
               pathParams: {},
               operation: compiled.operation,
               pathItem: entry.pathItem,
+              entry: entry.entry,
               response: compiled.response,
               consumedQueryParams: entry.requiredQuery
                 ? Object.keys(entry.requiredQuery)
@@ -339,6 +354,7 @@ export class Router {
             pathParams: params,
             operation: operation.operation,
             pathItem: compiled.pathItem,
+            entry: compiled.entry,
             response: operation.response,
             consumedQueryParams: compiled.requiredQuery
               ? Object.keys(compiled.requiredQuery)
@@ -378,7 +394,7 @@ export class Router {
     return {
       matched: false,
       reason: "path-not-found",
-      diagnostics: [createPathNotFound(request, this.paths)],
+      diagnostics: [createPathNotFound(request, this.templates)],
     };
   }
 }
@@ -431,10 +447,9 @@ function compileOperations(
 
 function createPathNotFound(
   request: RoutingRequest,
-  paths: PathsObject,
+  availablePaths: readonly string[],
 ): Diagnostic {
   const e2001 = getCode("E2001");
-  const availablePaths = Object.keys(paths);
 
   const defaultSuggestion = availablePaths.length > 0
     ? `Available paths: ${availablePaths.slice(0, 5).join(", ")}${

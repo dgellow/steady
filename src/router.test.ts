@@ -1,6 +1,15 @@
 import { assertEquals } from "@std/assert";
-import type { OperationObject, PathItemObject } from "@steady/openapi";
+import type {
+  OperationObject,
+  PathItemObject,
+  PathsObject,
+} from "@steady/openapi";
 import { Router } from "./router.ts";
+
+/** A router for these paths, built the way the server builds it. */
+function routerFor(paths: PathsObject): Router {
+  return new Router({ paths });
+}
 
 Deno.test("Router", async (t) => {
   // Minimal valid operations for testing
@@ -14,7 +23,7 @@ Deno.test("Router", async (t) => {
   // ── Successful matches ────────────────────────────────────────────
 
   await t.step("exact path, correct method → match", () => {
-    const router = new Router({ "/users": { get: GET_OP } });
+    const router = routerFor({ "/users": { get: GET_OP } });
     const result = router.match({ path: "/users", method: "get" });
 
     assertEquals(result.matched, true);
@@ -26,7 +35,7 @@ Deno.test("Router", async (t) => {
   });
 
   await t.step("parameterized path → extracts params", () => {
-    const router = new Router({ "/users/{id}": { get: GET_OP } });
+    const router = routerFor({ "/users/{id}": { get: GET_OP } });
     const result = router.match({ path: "/users/123", method: "get" });
 
     assertEquals(result.matched, true);
@@ -45,7 +54,7 @@ Deno.test("Router", async (t) => {
       },
       responses: { "200": { description: "Results" } },
     };
-    const router = new Router({ "/search": { query: QUERY_OP } });
+    const router = routerFor({ "/search": { query: QUERY_OP } });
     const result = router.match({ path: "/search", method: "query" });
 
     assertEquals(result.matched, true);
@@ -56,7 +65,7 @@ Deno.test("Router", async (t) => {
   });
 
   await t.step("case-insensitive method → match", () => {
-    const router = new Router({ "/users": { post: POST_OP } });
+    const router = routerFor({ "/users": { post: POST_OP } });
     const result = router.match({ path: "/users", method: "POST" });
 
     assertEquals(result.matched, true);
@@ -67,7 +76,7 @@ Deno.test("Router", async (t) => {
 
   await t.step("match includes pathItem", () => {
     const pathItem: PathItemObject = { get: GET_OP, post: POST_OP };
-    const router = new Router({ "/users": pathItem });
+    const router = routerFor({ "/users": pathItem });
     const result = router.match({ path: "/users", method: "get" });
 
     assertEquals(result.matched, true);
@@ -83,7 +92,7 @@ Deno.test("Router", async (t) => {
     const paramOp: OperationObject = {
       responses: { "200": { description: "param" } },
     };
-    const router = new Router({
+    const router = routerFor({
       "/users/{id}": { get: paramOp },
       "/users/me": { get: exactOp },
     });
@@ -97,7 +106,7 @@ Deno.test("Router", async (t) => {
   });
 
   await t.step("match includes the selected response", () => {
-    const router = new Router({ "/users": { post: POST_OP } });
+    const router = routerFor({ "/users": { post: POST_OP } });
     const result = router.match({ path: "/users", method: "post" });
 
     assertEquals(result.matched, true);
@@ -109,7 +118,7 @@ Deno.test("Router", async (t) => {
   // ── E2001: Path not found ─────────────────────────────────────────
 
   await t.step("no matching path → E2001", () => {
-    const router = new Router({ "/users": { get: GET_OP } });
+    const router = routerFor({ "/users": { get: GET_OP } });
     const result = router.match({ path: "/posts", method: "get" });
 
     assertEquals(result.matched, false);
@@ -121,7 +130,7 @@ Deno.test("Router", async (t) => {
   });
 
   await t.step("E2001 includes available paths in suggestion", () => {
-    const router = new Router({
+    const router = routerFor({
       "/users": { get: GET_OP },
       "/posts": { get: GET_OP },
     });
@@ -136,7 +145,7 @@ Deno.test("Router", async (t) => {
   });
 
   await t.step("E2001 default confidence 0.7", () => {
-    const router = new Router({ "/users": { get: GET_OP } });
+    const router = routerFor({ "/users": { get: GET_OP } });
     const result = router.match({ path: "/posts", method: "get" });
 
     assertEquals(result.matched, false);
@@ -148,7 +157,7 @@ Deno.test("Router", async (t) => {
   // ── E2002: Method not allowed ─────────────────────────────────────
 
   await t.step("path matches, wrong method → E2002", () => {
-    const router = new Router({ "/users": { get: GET_OP } });
+    const router = routerFor({ "/users": { get: GET_OP } });
     const result = router.match({ path: "/users", method: "post" });
 
     assertEquals(result.matched, false);
@@ -160,7 +169,7 @@ Deno.test("Router", async (t) => {
   });
 
   await t.step("E2002 includes available methods in suggestion", () => {
-    const router = new Router({
+    const router = routerFor({
       "/users": { get: GET_OP, post: POST_OP },
     });
     const result = router.match({ path: "/users", method: "delete" });
@@ -174,7 +183,7 @@ Deno.test("Router", async (t) => {
   });
 
   await t.step("E2002 on parameterized path", () => {
-    const router = new Router({ "/users/{id}": { get: GET_OP } });
+    const router = routerFor({ "/users/{id}": { get: GET_OP } });
     const result = router.match({ path: "/users/123", method: "delete" });
 
     assertEquals(result.matched, false);
@@ -184,7 +193,7 @@ Deno.test("Router", async (t) => {
   });
 
   await t.step("method not allowed reports the allowed methods", () => {
-    const router = new Router({
+    const router = routerFor({
       "/users": { post: POST_OP, get: GET_OP },
     });
     const result = router.match({ path: "/users", method: "delete" });
@@ -204,7 +213,7 @@ Deno.test("Router", async (t) => {
     () => {
       // Two templates that match the same URLs (E1008). A request for a
       // method neither defines is allowed nothing but DELETE and POST.
-      const router = new Router({
+      const router = routerFor({
         "/secrets/{secret_id}": { delete: GET_OP },
         "/secrets/{secret_key}": { post: POST_OP },
       });
@@ -224,7 +233,7 @@ Deno.test("Router", async (t) => {
   );
 
   await t.step("path not found has reason path-not-found", () => {
-    const router = new Router({ "/users": { get: GET_OP } });
+    const router = routerFor({ "/users": { get: GET_OP } });
     const result = router.match({ path: "/nope", method: "get" });
 
     assertEquals(result.matched, false);
@@ -236,7 +245,7 @@ Deno.test("Router", async (t) => {
   // ── Double-? enrichment ───────────────────────────────────────────
 
   await t.step("E2001 with double-? in query → confidence 0.95", () => {
-    const router = new Router({ "/users": { get: GET_OP } });
+    const router = routerFor({ "/users": { get: GET_OP } });
     const queryParams = new URLSearchParams();
     queryParams.set("key", "value?extra=true");
 
@@ -254,7 +263,7 @@ Deno.test("Router", async (t) => {
   });
 
   await t.step("E2002 with double-? in query → confidence 0.95", () => {
-    const router = new Router({ "/users": { get: GET_OP } });
+    const router = routerFor({ "/users": { get: GET_OP } });
     const queryParams = new URLSearchParams();
     queryParams.set("key", "value?extra=true");
 
@@ -272,7 +281,7 @@ Deno.test("Router", async (t) => {
   });
 
   await t.step("no double-? → default confidence not boosted", () => {
-    const router = new Router({ "/users": { get: GET_OP } });
+    const router = routerFor({ "/users": { get: GET_OP } });
     const queryParams = new URLSearchParams();
     queryParams.set("key", "normalvalue");
 
@@ -291,7 +300,7 @@ Deno.test("Router", async (t) => {
   // ── Query disambiguation ──────────────────────────────────────────
 
   await t.step("query-disambiguated path matches with correct query", () => {
-    const router = new Router({
+    const router = routerFor({
       "/templates": { get: GET_OP },
       "/templates?desc=cached_upload": { post: POST_OP },
     });
@@ -314,7 +323,7 @@ Deno.test("Router", async (t) => {
   await t.step(
     "query-disambiguated path falls back to base path when query doesn't match",
     () => {
-      const router = new Router({
+      const router = routerFor({
         "/templates": { get: GET_OP },
         "/templates?desc=cached_upload": { post: POST_OP },
       });
@@ -336,7 +345,7 @@ Deno.test("Router", async (t) => {
   await t.step(
     "query disambiguation with parameterized paths",
     () => {
-      const router = new Router({
+      const router = routerFor({
         "/items/{id}": { get: GET_OP },
         "/items/{id}?action=delete": { post: POST_OP },
       });
@@ -366,7 +375,7 @@ Deno.test("Router", async (t) => {
       const opB: OperationObject = {
         responses: { "200": { description: "B" } },
       };
-      const router = new Router({
+      const router = routerFor({
         "/templates?desc=cached_upload": { post: opA },
         "/templates?desc=html": { post: opB },
       });

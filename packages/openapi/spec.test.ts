@@ -20,17 +20,18 @@ function createSpec(
 Deno.test("OpenAPISpec", async (t) => {
   // ── paths ────────────────────────────────────────────────────────
 
-  await t.step("paths returns spec.paths", () => {
+  await t.step("pathEntries are the templates, not the extensions", () => {
     const spec = createSpec({
       paths: {
         "/users": {
           get: { responses: { "200": { description: "OK" } } },
         },
+        "x-group": {},
       },
     });
     const doc = new OpenAPISpec(SchemaRegistry.fromSpec(spec));
 
-    assertEquals(Object.keys(doc.paths), ["/users"]);
+    assertEquals(doc.pathEntries.map((e) => e.template), ["/users"]);
   });
 
   // ── getParameters ────────────────────────────────────────────────

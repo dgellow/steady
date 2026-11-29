@@ -21,6 +21,7 @@ import type { MediaTypeEssence } from "@steady/media-type";
 import {
   formatFragmentPointer,
   type FragmentPointer,
+  type PointerPath,
 } from "@steady/json-pointer";
 import type { Diagnostic, DiagnosticLocation } from "../diagnostic.ts";
 import type { QueryArrayFormat, QueryObjectFormat } from "../types.ts";
@@ -175,13 +176,16 @@ export class DiagnosticEngine {
 
     const { pathPattern } = route;
     const method = request.method.toLowerCase();
+    // Where the operation is: in a referenced Path Item, not under the
+    // template.
+    const operationPath = route.entry.fieldPath(method);
     const diagnostics: Diagnostic[] = [];
 
     // 2. Runtime spec issues: no member of the Responses Object describes
     // a response (E1010)
     if (route.response.key === null) {
       diagnostics.push(
-        createMissingResponsesDiagnostic(pathPattern, method),
+        createMissingResponsesDiagnostic(pathPattern, method, operationPath),
       );
     }
 
@@ -444,8 +448,7 @@ export class DiagnosticEngine {
           ) {
             diagnostics.push(
               createWrongContentTypeDiagnostic(
-                pathPattern,
-                method,
+                operationPath,
                 essence,
                 acceptedTypes,
               ),
@@ -476,7 +479,7 @@ export class DiagnosticEngine {
         // Body not provided. E3005 if required, skip validation otherwise
         if (bodyInfo.required) {
           diagnostics.push(
-            createMissingBodyDiagnostic(pathPattern, method),
+            createMissingBodyDiagnostic(pathPattern, method, operationPath),
           );
         }
       } else {
@@ -591,6 +594,7 @@ function createMissingParamDiagnostic(
 function createMissingBodyDiagnostic(
   pathPattern: string,
   method: string,
+  operationPath: PointerPath,
 ): Diagnostic {
   const e3005 = getCode("E3005");
 
@@ -599,12 +603,7 @@ function createMissingBodyDiagnostic(
     severity: e3005.severity,
     category: e3005.category,
     requestPath: "body",
-    specPointer: formatFragmentPointer([
-      "paths",
-      pathPattern,
-      method,
-      "requestBody",
-    ]),
+    specPointer: formatFragmentPointer([...operationPath, "requestBody"]),
     message:
       `Operation ${method.toUpperCase()} ${pathPattern} requires a request body`,
     attribution: {
@@ -626,6 +625,7 @@ function createMissingBodyDiagnostic(
 function createMissingResponsesDiagnostic(
   pathPattern: string,
   method: string,
+  operationPath: PointerPath,
 ): Diagnostic {
   const e1010 = getCode("E1010");
 
@@ -634,12 +634,7 @@ function createMissingResponsesDiagnostic(
     severity: e1010.severity,
     category: e1010.category,
     requestPath: `${method.toUpperCase()} ${pathPattern}`,
-    specPointer: formatFragmentPointer([
-      "paths",
-      pathPattern,
-      method,
-      "responses",
-    ]),
+    specPointer: formatFragmentPointer([...operationPath, "responses"]),
     message:
       `Operation ${method.toUpperCase()} ${pathPattern} has no response definitions`,
     attribution: {
@@ -656,8 +651,7 @@ function createMissingResponsesDiagnostic(
  * Create an E3006 diagnostic for a wrong Content-Type.
  */
 function createWrongContentTypeDiagnostic(
-  pathPattern: string,
-  method: string,
+  operationPath: PointerPath,
   actualType: string,
   acceptedTypes: string[],
 ): Diagnostic {
@@ -669,9 +663,7 @@ function createWrongContentTypeDiagnostic(
     category: e3006.category,
     requestPath: "header.content-type",
     specPointer: formatFragmentPointer([
-      "paths",
-      pathPattern,
-      method,
+      ...operationPath,
       "requestBody",
       "content",
     ]),
