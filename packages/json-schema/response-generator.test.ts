@@ -4,6 +4,7 @@
 
 import { assertEquals } from "@std/assert";
 import { assertInlineSnapshot } from "@std/testing/unstable-snapshot";
+import { FakeTime } from "@std/testing/time";
 import {
   RegistryResponseGenerator,
   SchemaRegistry,
@@ -449,6 +450,30 @@ Deno.test("RegistryResponseGenerator - seeded RNG produces deterministic output 
     JSON.stringify(result3),
     "Same seed should produce identical results on repeated generate() calls",
   );
+});
+
+Deno.test("RegistryResponseGenerator - date and date-time depend on the seed, not on the clock", () => {
+  const registry = createRegistry({
+    type: "object",
+    required: ["at", "on"],
+    properties: {
+      at: { type: "string", format: "date-time" },
+      on: { type: "string", format: "date" },
+    },
+  });
+  const generateAt = (instant: string) => {
+    const time = new FakeTime(instant);
+    try {
+      return new RegistryResponseGenerator(registry, { seed: 42 }).generate(
+        "#/schema",
+      );
+    } finally {
+      time.restore();
+    }
+  };
+  const first = generateAt("2026-11-29T10:00:00Z");
+  assertEquals(generateAt("2026-11-29T10:00:00.025Z"), first);
+  assertEquals(generateAt("2031-06-01T00:00:00Z"), first);
 });
 
 Deno.test("RegistryResponseGenerator - different seeds produce different output", () => {
