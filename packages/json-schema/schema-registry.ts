@@ -259,6 +259,11 @@ export class SchemaRegistry {
 /**
  * Response generator that uses the registry for ref resolution
  */
+const MS_PER_YEAR = 365 * 24 * 60 * 60 * 1000;
+
+/** Generated date and date-time values lie in the year before this. */
+const GENERATED_INSTANTS_END = Date.UTC(2026, 0, 1);
+
 export class RegistryResponseGenerator {
   private visited = new Set<string>();
   private initialSeed: number;
@@ -631,16 +636,23 @@ export class RegistryResponseGenerator {
     return this.randomString(length);
   }
 
+  /**
+   * An instant in the year before GENERATED_INSTANTS_END. Not relative to
+   * the clock: a generated value depends on the schema, the seed and the
+   * options only, so the same seed gives the same response at any time.
+   */
+  private generateInstant(): Date {
+    return new Date(
+      GENERATED_INSTANTS_END - Math.floor(this.random() * MS_PER_YEAR),
+    );
+  }
+
   private generateFormat(format: string): string | null {
     switch (format) {
       case "date-time":
-        return new Date(
-          Date.now() - Math.floor(this.random() * 365 * 24 * 60 * 60 * 1000),
-        ).toISOString();
+        return this.generateInstant().toISOString();
       case "date": {
-        const iso = new Date(
-          Date.now() - Math.floor(this.random() * 365 * 24 * 60 * 60 * 1000),
-        ).toISOString();
+        const iso = this.generateInstant().toISOString();
         return iso.split("T")[0] ?? iso;
       }
       case "time": {

@@ -6,6 +6,7 @@
  */
 
 import { assert, assertEquals } from "@std/assert";
+import { delay } from "@std/async/delay";
 import { assertSnapshot } from "@std/testing/snapshot";
 
 // ── Helpers ─────────────────────────────────────────────────────────
@@ -68,7 +69,7 @@ async function waitForServer(
       await resp.body?.cancel();
       return true;
     } catch {
-      await new Promise((r) => setTimeout(r, 200));
+      await delay(200);
     }
   }
   return false;
