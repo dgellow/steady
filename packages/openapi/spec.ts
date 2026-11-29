@@ -18,6 +18,7 @@ import {
   type FragmentPointer,
   isFragmentPointer,
   isPlainObject,
+  type PointerPath,
 } from "@steady/json-pointer";
 import {
   essenceMatches,
@@ -28,13 +29,13 @@ import {
 import { resolvePartContentTypes } from "./multipart.ts";
 import { isReference } from "./openapi.ts";
 import { isIgnoredHeader } from "./ignored-headers.ts";
+import { type PathEntry, readPaths } from "./paths.ts";
+import { followReference } from "./references.ts";
 import type {
   OpenAPIRaw,
   OperationObject,
   ParameterObject,
   PathItemObject,
-  PathsObject,
-  ReferenceObject,
   RequestBodyObject,
   ResponseObject,
 } from "./openapi.ts";
@@ -107,10 +108,6 @@ function isOpenAPISpecLike(value: unknown): value is OpenAPIRaw {
     isPlainObject(value["paths"]);
 }
 
-function isDefined<T>(value: T | undefined): value is T {
-  return value !== undefined;
-}
-
 // ── Implementation ─────────────────────────────────────────────────
 
 const HTTP_METHODS = [
@@ -138,8 +135,9 @@ export class OpenAPISpec {
     this.registry = registry;
   }
 
-  get paths(): PathsObject {
-    return this.spec.paths;
+  /** The path templates and their Path Items (`readPaths`). */
+  get pathEntries(): readonly PathEntry[] {
+    return readPaths(this.spec).entries;
   }
 
   /** The underlying raw spec object. */
@@ -158,29 +156,24 @@ export class OpenAPISpec {
    * out: OpenAPI says they SHALL be ignored (`isIgnoredHeader`).
    */
   getParameters(pathPattern: string, method: string): ResolvedParameter[] {
-    const pathItem = this.spec.paths[pathPattern];
-    if (!pathItem) return [];
+    const located = this.locateOperation(pathPattern, method);
+    if (!located) return [];
+    const { entry, operation, path } = located;
 
-    const operation = this.getOperation(pathItem, method);
-    if (!operation) return [];
-
-    // Collect raw params: path-level first, then operation-level
-    const pathLevelParams = pathItem.parameters ?? [];
-    const operationParams = operation.parameters ?? [];
-
-    // Resolve all $refs
-    const resolvedPathLevel = pathLevelParams.map((p, i) =>
-      this.resolveParamRef(p, pathPattern, "pathItem", undefined, i)
-    ).filter(isDefined);
-
-    const resolvedOpLevel = operationParams.map((p, i) =>
-      this.resolveParamRef(p, pathPattern, "operation", method, i)
-    ).filter(isDefined);
+    // Path-level first, then operation-level, each $ref followed.
+    const resolvedPathLevel = this.resolveParameters(
+      entry.item.parameters ?? [],
+      entry.fieldPath("parameters"),
+    );
+    const resolvedOpLevel = this.resolveParameters(
+      operation.parameters ?? [],
+      [...path, "parameters"],
+    );
 
     // Merge: operation overrides path-level (by name + in)
     const merged = new Map<
       string,
-      { param: ParameterObject; pointer: FragmentPointer }
+      { param: ParameterObject; path: PointerPath }
     >();
 
     for (const entry of [...resolvedPathLevel, ...resolvedOpLevel]) {
@@ -194,10 +187,10 @@ export class OpenAPISpec {
     }
 
     // Map to ResolvedParameter (resolving schema $refs via registry)
-    return Array.from(merged.values()).map(({ param, pointer }) => {
+    return Array.from(merged.values()).map(({ param, path }) => {
       const { schema, schemaPath } = this.resolveSchemaRef(
         param.schema,
-        `${pointer}/schema`,
+        formatFragmentPointer([...path, "schema"]),
       );
 
       return {
@@ -222,23 +215,15 @@ export class OpenAPISpec {
     method: string,
     contentType: string,
   ): BodySchemaInfo | null {
-    const pathItem = this.spec.paths[pathPattern];
-    if (!pathItem) return null;
+    const located = this.locateOperation(pathPattern, method);
+    if (!located?.operation.requestBody) return null;
 
-    const operation = this.getOperation(pathItem, method);
-    if (!operation) return null;
-
-    if (!operation.requestBody) return null;
-
-    // Resolve $ref if needed
-    let requestBody: RequestBodyObject;
-    if (isReference(operation.requestBody)) {
-      const resolved = this.resolveRef(operation.requestBody.$ref);
-      if (!isRequestBodyLike(resolved)) return null;
-      requestBody = resolved;
-    } else {
-      requestBody = operation.requestBody;
-    }
+    const body = this.follow(located.operation.requestBody, [
+      ...located.path,
+      "requestBody",
+    ]);
+    if (!body || !isRequestBodyLike(body.value)) return null;
+    const requestBody = body.value;
 
     // Parse the request content type and match against spec keys using
     // essence matching, so a spec key of */* correctly matches any request type.
@@ -267,10 +252,7 @@ export class OpenAPISpec {
     if (!mediaContent?.schema) return null;
 
     const inlinePointer = formatFragmentPointer([
-      "paths",
-      pathPattern,
-      method,
-      "requestBody",
+      ...body.path,
       "content",
       matchedKey,
       "schema",
@@ -302,23 +284,15 @@ export class OpenAPISpec {
     pathPattern: string,
     method: string,
   ): string[] | null {
-    const pathItem = this.spec.paths[pathPattern];
-    if (!pathItem) return null;
+    const located = this.locateOperation(pathPattern, method);
+    if (!located?.operation.requestBody) return null;
 
-    const operation = this.getOperation(pathItem, method);
-    if (!operation) return null;
-
-    if (!operation.requestBody) return null;
-
-    // Resolve $ref if needed
-    let requestBody: RequestBodyObject;
-    if (isReference(operation.requestBody)) {
-      const resolved = this.resolveRef(operation.requestBody.$ref);
-      if (!isRequestBodyLike(resolved)) return null;
-      requestBody = resolved;
-    } else {
-      requestBody = operation.requestBody;
-    }
+    const body = this.follow(located.operation.requestBody, [
+      ...located.path,
+      "requestBody",
+    ]);
+    if (!body || !isRequestBodyLike(body.value)) return null;
+    const requestBody = body.value;
 
     const keys = Object.keys(requestBody.content).filter((k) =>
       getMediaType(k) !== null
@@ -336,25 +310,12 @@ export class OpenAPISpec {
     method: string,
     key: string,
   ): ResponseObject | null {
-    const pathItem = this.spec.paths[pathPattern];
-    if (!pathItem) return null;
+    const responses = this.locateOperation(pathPattern, method)?.operation
+      .responses;
+    if (!responses || !Object.hasOwn(responses, key)) return null;
 
-    const operation = this.getOperation(pathItem, method);
-    if (!operation?.responses) return null;
-
-    const responseObjOrRef = Object.hasOwn(operation.responses, key)
-      ? operation.responses[key]
-      : undefined;
-    if (!responseObjOrRef) return null;
-
-    // Resolve $ref if needed
-    if (isReference(responseObjOrRef)) {
-      const resolved = this.resolveRef(responseObjOrRef.$ref);
-      if (!isResponseLike(resolved)) return null;
-      return resolved;
-    }
-
-    return responseObjOrRef;
+    const response = this.follow(responses[key], []);
+    return response && isResponseLike(response.value) ? response.value : null;
   }
 
   /**
@@ -393,44 +354,45 @@ export class OpenAPISpec {
   }
 
   /**
-   * Resolve a parameter that may be a $ref.
-   * Returns the resolved ParameterObject and its JSON pointer in the spec.
+   * The operation of `method` at a path template, with the Path Item entry
+   * and where the operation is in the document (in a referenced Path Item,
+   * that is not under the template).
    */
-  private resolveParamRef(
-    paramOrRef: ParameterObject | ReferenceObject,
+  private locateOperation(
     pathPattern: string,
-    level: "pathItem" | "operation",
-    method: string | undefined,
-    index: number,
-  ): { param: ParameterObject; pointer: FragmentPointer } | undefined {
-    if (isReference(paramOrRef)) {
-      const resolved = this.resolveRef(paramOrRef.$ref);
-      if (!isParameterLike(resolved)) return undefined;
-      // Pointer for the $ref target (already a fragment pointer like #/components/...)
-      const pointer: FragmentPointer = isFragmentPointer(paramOrRef.$ref)
-        ? paramOrRef.$ref
-        : `#${paramOrRef.$ref}`;
-      return { param: resolved, pointer };
-    }
+    method: string,
+  ):
+    | { entry: PathEntry; operation: OperationObject; path: PointerPath }
+    | null {
+    const entry = readPaths(this.spec).byTemplate.get(pathPattern);
+    if (!entry) return null;
+    const lower = method.toLowerCase();
+    const operation = this.getOperation(entry.item, lower);
+    if (!operation) return null;
+    return { entry, operation, path: entry.fieldPath(lower) };
+  }
 
-    // Inline parameter. Compute its pointer.
-    // Operation-level parameters require a method; path-level do not.
-    const pointer = level === "pathItem" || method === undefined
-      ? formatFragmentPointer([
-        "paths",
-        pathPattern,
-        "parameters",
-        String(index),
-      ])
-      : formatFragmentPointer([
-        "paths",
-        pathPattern,
-        method,
-        "parameters",
-        String(index),
-      ]);
+  /** `followReference` in this document. */
+  private follow(
+    value: unknown,
+    path: PointerPath,
+  ): { value: unknown; path: PointerPath } | null {
+    return followReference(this.spec, value, path);
+  }
 
-    return { param: paramOrRef, pointer };
+  /** The Parameter Objects of a list, `$ref`s followed, with where each is. */
+  private resolveParameters(
+    list: readonly unknown[],
+    listPath: PointerPath,
+  ): { param: ParameterObject; path: PointerPath }[] {
+    const resolved: { param: ParameterObject; path: PointerPath }[] = [];
+    list.forEach((item, index) => {
+      const followed = this.follow(item, [...listPath, String(index)]);
+      if (followed && isParameterLike(followed.value)) {
+        resolved.push({ param: followed.value, path: followed.path });
+      }
+    });
+    return resolved;
   }
 
   /**

@@ -96,7 +96,7 @@ function createEngine(
   spec: StubSpec,
   validator: StubValidator = new StubValidator(),
 ): DiagnosticEngine {
-  const router = new Router(spec.paths);
+  const router = new Router(spec);
   return new DiagnosticEngine(spec, validator, router);
 }
 

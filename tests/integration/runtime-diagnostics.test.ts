@@ -32,7 +32,7 @@ async function getEngine(): Promise<DiagnosticEngine> {
   const registry = SchemaRegistry.fromSpec(spec);
   const doc = new OpenAPISpec(registry);
   const validator = new TreeValidator({ registry });
-  const router = new Router(spec.paths);
+  const router = new Router(spec);
   engine = new DiagnosticEngine(doc, validator, router);
   return engine;
 }

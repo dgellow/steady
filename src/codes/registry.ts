@@ -55,6 +55,7 @@ export type ECode =
   | "E1024"
   | "E1025"
   | "E1026"
+  | "E1027"
   // E2xxx: Routing
   | "E2001"
   | "E2002"
@@ -252,6 +253,12 @@ const CODES: Record<ECode, ECodeDefinition> = {
   E1026: {
     title: "Header declaration ignored",
     severity: "info",
+    category: "spec-issue",
+    context: "startup",
+  },
+  E1027: {
+    title: "Path does not start with /",
+    severity: "error",
     category: "spec-issue",
     context: "startup",
   },

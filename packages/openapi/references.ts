@@ -87,3 +87,25 @@ export function resolveReference(
       : `${parent} has no "${missing}"`,
   };
 }
+
+/**
+ * `value`, found at `path`, or, when it is a Reference Object, what it
+ * names and where that is. Null when the reference does not resolve
+ * (reported at startup, E1004).
+ */
+export function followReference(
+  document: unknown,
+  value: unknown,
+  path: PointerPath,
+): { value: unknown; path: PointerPath } | null {
+  if (
+    value === null || typeof value !== "object" || !("$ref" in value) ||
+    typeof value.$ref !== "string"
+  ) {
+    return { value, path };
+  }
+  const resolution = resolveReference(document, value.$ref);
+  return resolution.found
+    ? { value: resolution.value, path: resolution.path }
+    : null;
+}

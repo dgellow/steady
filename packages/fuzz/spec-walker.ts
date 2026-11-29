@@ -47,9 +47,8 @@ export function walkSpec(
   pathMatcher?: PathMatcher,
 ): OperationInfo[] {
   const operations: OperationInfo[] = [];
-  const paths = doc.paths;
 
-  for (const pathPattern of Object.keys(paths)) {
+  for (const { template: pathPattern, item: pathItem } of doc.pathEntries) {
     // Skip paths with URI fragments (#). These appear in AWS and Box specs
     // as an RPC disambiguation hack (e.g. /#X-Amz-Target=Kinesis.CreateStream).
     // Fragments are stripped by HTTP clients before sending, so these paths
@@ -62,9 +61,6 @@ export function walkSpec(
     // These malformed paths cause routing/validation mismatches.
     const queryIdx = pathPattern.indexOf("?");
     if (queryIdx >= 0 && pathPattern.slice(queryIdx).includes("{")) continue;
-
-    const pathItem = paths[pathPattern];
-    if (!pathItem) continue;
 
     for (const method of HTTP_METHODS) {
       const operation = pathItem[method];

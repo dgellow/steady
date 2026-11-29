@@ -89,7 +89,7 @@ export class MockServer {
     // Single document facade: all $ref resolution flows through here
     timer?.start("diagnostics-engine");
     this.specDoc = new OpenAPISpec(registry);
-    this.router = new Router(spec.paths);
+    this.router = new Router(spec);
     const treeValidator = new TreeValidator({ registry, direction: "request" });
     this.diagnosticEngine = new DiagnosticEngine(
       this.specDoc,
