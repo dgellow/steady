@@ -346,7 +346,9 @@ Deno.test({
       assertEquals(response.status, 303);
       const location = response.headers.get("Location");
       assertEquals(location, "/_x-steady/redirected");
-      await response.body?.cancel();
+      // The 303 declares no content.
+      assertEquals(response.headers.get("Content-Type"), null);
+      assertEquals(await response.text(), "");
     });
   },
 });
@@ -679,8 +681,8 @@ Deno.test({
   name: "Accept weights outside the qvalue grammar do not reject the request",
   fn: async () => {
     await withServer("./tests/specs/test-api.yaml", async (ctx) => {
-      // Java's HttpURLConnection default. The wildcard still means "anything",
-      // so an operation without response content answers with a JSON object.
+      // Java's HttpURLConnection default. The wildcard still means "anything";
+      // the operation has no response content, so the answer has no body.
       const java = await ctx.fetch("/void-response", {
         method: "POST",
         headers: {
@@ -690,8 +692,8 @@ Deno.test({
         body: "{}",
       });
       assertEquals(java.status, 200);
-      assertEquals(java.headers.get("content-type"), "application/json");
-      assertEquals(await java.json(), {});
+      assertEquals(java.headers.get("content-type"), null);
+      assertEquals(await java.text(), "");
 
       for (const accept of ["*/*;q=.8", "application/json;q=5", "*"]) {
         const response = await ctx.fetch("/users", {

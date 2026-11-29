@@ -48,16 +48,6 @@ const SYNTHETIC_LOCATION = "/_x-steady/redirected";
 const ANY_MEDIA_TYPE: readonly AcceptEntry[] = parseAccept("*/*").entries;
 
 /**
- * Whether the client accepts a JSON body: application/json is acceptable
- * under the Accept header, or the header names another JSON type with a
- * non-zero weight (e.g. application/vnd.api+json).
- */
-function acceptsJson(accept: readonly AcceptEntry[]): boolean {
-  if (negotiateMediaType(accept, [APPLICATION_JSON]) !== null) return true;
-  return accept.some((entry) => entry.q > 0 && isJsonMediaType(entry.range));
-}
-
-/**
  * Generate response from a resolved ResponseObject
  */
 export function generateResponseFromObject(
@@ -224,8 +214,7 @@ export function generateResponseFromObject(
       // Generator returns null when the schema gives it no shape to
       // infer (e.g. `schema: {}` or `true`, which per JSON Schema
       // accept any instance). An empty body is not valid JSON for
-      // the client, so at the HTTP boundary fall back to {}. Mirrors
-      // the "no content object" branch below.
+      // the client, so at the HTTP boundary fall back to {}.
       if (
         body === null &&
         contentType &&
@@ -237,14 +226,10 @@ export function generateResponseFromObject(
         }
       }
     }
-  } else if (
-    acceptsJson(accept) && !nullBody
-  ) {
-    // No content defined in spec, but client accepts JSON - return empty object
-    // (except for null-body statuses which must not have a body)
-    contentType = "application/json";
-    body = {};
   }
+  // A Response Object without `content` has no body ("Response with no
+  // return value", OpenAPI 3.1.1 Response Object examples): nothing is
+  // sent, and no Content-Type.
 
   const headers = new Headers({
     [HEADERS.MATCHED_PATH]: encodeHeaderText(pathPattern),

@@ -132,7 +132,9 @@ Deno.test("an empty responses object, or one with only extensions, is E1010 only
       assertEquals(s.startupCodes, ["E1010"]);
       const reply = await s.send("GET", "/r");
       assertEquals(reply.status, 200);
-      assertEquals(JSON.parse(reply.body), {});
+      // No response describes a body, so none is sent.
+      assertEquals(reply.headers.get("content-type"), null);
+      assertEquals(reply.body, "");
     });
   }
 });

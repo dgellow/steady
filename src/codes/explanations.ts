@@ -215,8 +215,8 @@ const EXPLANATIONS: Record<ECode, Explanation> = {
   E1010: {
     description:
       "An operation has no responses: its responses object is missing,\n" +
-      "empty, or holds only extensions. Steady answers 200 for these\n" +
-      "endpoints, with {} when the client accepts JSON. The diagnostic\n" +
+      "empty, or holds only extensions. Steady answers 200 with no body\n" +
+      "for these endpoints, since none is described. The diagnostic\n" +
       "appears at startup and alongside any runtime request validation\n" +
       "results.",
     reasoning:
