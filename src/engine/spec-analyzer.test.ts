@@ -1924,3 +1924,33 @@ Deno.test("E1024 - is not fatal and does not appear without these keywords", () 
   assertEquals(analyzeSpec(spec).fatal, false);
   filterCode(analyzeSpec(minimalSpec()).diagnostics, "E1024", 0);
 });
+
+// ── E1012: enum and const values are compared as JSON values ───────
+
+Deno.test("E1012 - a const that is in its enum as an equal object is possible", () => {
+  const spec = minimalSpec({
+    components: {
+      schemas: {
+        S: { type: "object", enum: [{ a: 1 }, [1, 2]], const: { a: 1 } },
+        T: { type: "array", enum: [[1, 2]], const: [1, 2] },
+      },
+    },
+  });
+  filterCode(analyzeSpec(spec).diagnostics, "E1012", 0);
+});
+
+Deno.test("E1012 - allOf enums with an equal object in common intersect", () => {
+  const spec = minimalSpec({
+    components: {
+      schemas: {
+        S: {
+          allOf: [
+            { enum: [{ kind: "a" }, { kind: "b" }] },
+            { enum: [{ kind: "b" }, { kind: "c" }] },
+          ],
+        },
+      },
+    },
+  });
+  filterCode(analyzeSpec(spec).diagnostics, "E1012", 0);
+});

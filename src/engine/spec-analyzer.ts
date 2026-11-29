@@ -22,7 +22,12 @@ import {
   formatLink,
   type PointerPath,
 } from "@steady/json-pointer";
-import { CONDITIONAL_KEYWORDS, REGEX_KEYWORDS } from "@steady/json-schema";
+import {
+  CONDITIONAL_KEYWORDS,
+  jsonEqual,
+  jsonKey,
+  REGEX_KEYWORDS,
+} from "@steady/json-schema";
 import type { Diagnostic, DiagnosticDisplay } from "../diagnostic.ts";
 import { type ECode, getCode, hasCode } from "../codes/registry.ts";
 import { getMediaType } from "../media-type.ts";
@@ -1484,7 +1489,7 @@ function checkImpossibleConstraints(
     if (
       constVal !== undefined && Array.isArray(enumVal) && enumVal.length > 0
     ) {
-      if (!enumVal.includes(constVal)) {
+      if (!enumVal.some((v) => jsonEqual(v, constVal))) {
         diagnostics.push(
           specDiagnostic(
             "E1012",
@@ -1680,13 +1685,11 @@ function checkAllOfEnums(
 
   if (enums.length < 2) return [];
 
-  // Progressive intersection
-  let intersection = new Set(enums[0]);
+  // Progressive intersection, of JSON values (jsonKey), not of identities
+  let intersection = new Set((enums[0] ?? []).map(jsonKey));
   for (let i = 1; i < enums.length; i++) {
-    const next = new Set(enums[i]);
-    intersection = new Set(
-      [...intersection].filter((v) => next.has(v)),
-    );
+    const next = new Set((enums[i] ?? []).map(jsonKey));
+    intersection = new Set([...intersection].filter((k) => next.has(k)));
   }
 
   if (intersection.size > 0) return [];

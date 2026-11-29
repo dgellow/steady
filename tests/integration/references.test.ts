@@ -60,6 +60,8 @@ for (const version of VERSIONS) {
                     type: "object",
                     default: BAIT,
                     enum: [BAIT],
+                    const: BAIT,
+                    examples: [BAIT],
                     example: BAIT,
                     "x-schema": BAIT,
                   },
