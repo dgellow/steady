@@ -1,7 +1,12 @@
 import type { ResponseObject } from "../types.ts";
 import { HEADERS } from "../types.ts";
-import type { ReferenceObject } from "@steady/openapi";
-import { isReference, OpenAPISpec } from "@steady/openapi";
+import type { ReferenceObject, SelectedResponse } from "@steady/openapi";
+import {
+  isNullBodyStatus,
+  isRedirectStatus,
+  isReference,
+  OpenAPISpec,
+} from "@steady/openapi";
 import { RegistryResponseGenerator } from "@steady/json-schema";
 import type {
   GenerateOptions,
@@ -30,8 +35,8 @@ import {
 import type { AcceptEntry, MediaTypeEssence } from "../media-type.ts";
 import { encodeHeaderText, encodeUriReference } from "../http-header.ts";
 
-/** Status codes that MUST NOT have a response body (101, 204, 205, 304). */
-const NULL_BODY_STATUS_STRINGS = new Set(["101", "204", "205", "304"]);
+/** Location of a redirect whose spec gives none (E1017). */
+const SYNTHETIC_LOCATION = "/_x-steady/redirected";
 
 /**
  * Whether the client accepts a JSON body: application/json is acceptable
@@ -52,7 +57,7 @@ export function generateResponseFromObject(
   collector: DiagnosticCollector,
   requestAcceptHeader: string | null,
   responseObj: ResponseObject,
-  statusCode: string,
+  selected: SelectedResponse,
   path: string,
   method: string,
   pathPattern: string,
@@ -65,6 +70,8 @@ export function generateResponseFromObject(
   nullBodyStripped?: boolean;
 } {
   const registry = specDoc.registry;
+  const { status } = selected;
+  const nullBody = isNullBodyStatus(status);
   let body: unknown = null;
   let contentType: string | null = null;
   let minimal = false;
@@ -115,8 +122,13 @@ export function generateResponseFromObject(
       }
     }
 
-    // Check if selected content type is streaming
-    if (selectedContentType && isStreamingContentType(selectedContentType)) {
+    // Check if selected content type is streaming. A null-body status
+    // cannot carry a stream; it takes the path below, which strips the
+    // body (E1018).
+    if (
+      !nullBody && selectedContentType &&
+      isStreamingContentType(selectedContentType)
+    ) {
       const mediaType = responseObj.content[selectedContentType];
       if (mediaType?.schema || mediaType?.example) {
         // Pass example to streaming options for SSE event sequences
@@ -131,7 +143,7 @@ export function generateResponseFromObject(
               logger,
               mediaType.schema,
               pathPattern,
-              statusCode,
+              status,
               selectedContentType,
               streamingOptions,
             ),
@@ -193,7 +205,7 @@ export function generateResponseFromObject(
       if (
         body === null &&
         contentType &&
-        !NULL_BODY_STATUS_STRINGS.has(statusCode)
+        !nullBody
       ) {
         const essence = getMediaType(contentType);
         if (essence && isJsonMediaType(essence)) {
@@ -202,7 +214,7 @@ export function generateResponseFromObject(
       }
     }
   } else if (
-    acceptsJson(accept) && !NULL_BODY_STATUS_STRINGS.has(statusCode)
+    acceptsJson(accept) && !nullBody
   ) {
     // No content defined in spec, but client accepts JSON - return empty object
     // (except for null-body statuses which must not have a body)
@@ -218,18 +230,22 @@ export function generateResponseFromObject(
     headers.set("Content-Type", contentType);
   }
 
-  // 3xx redirects require a Location header per RFC 9110.
-  // Priority: 1) header example, 2) schema default, 3) synthetic fallback.
-  const numericStatus = parseInt(statusCode, 10);
-  if (numericStatus >= 300 && numericStatus < 400) {
-    const location = resolveLocationHeader(specDoc, responseObj);
-    headers.set("Location", encodeUriReference(location));
+  // Location of a 3xx: the header example, else its schema default. A
+  // client follows a redirect status (301, 302, 303, 307, 308) to
+  // Location, so one without a value from the spec gets a synthetic one
+  // (E1017 at startup). 300 and 304 carry Location only when the spec
+  // gives one (RFC 9110, sections 15.4.1 and 15.4.5).
+  if (status >= 300 && status < 400) {
+    const location = declaredLocation(specDoc, responseObj) ??
+      (isRedirectStatus(status) ? SYNTHETIC_LOCATION : null);
+    if (location !== null) {
+      headers.set("Location", encodeUriReference(location));
+    }
   }
 
   // Null-body status codes must not have a body per HTTP semantics.
   // Some specs incorrectly define content for these. Strip it to avoid crashes.
-  const isNullBodyStatus = NULL_BODY_STATUS_STRINGS.has(statusCode);
-  if (isNullBodyStatus && body !== null) {
+  if (nullBody && body !== null) {
     body = null;
     contentType = null;
     headers.delete("Content-Type");
@@ -279,7 +295,7 @@ export function generateResponseFromObject(
     response: new Response(
       bodyString,
       {
-        status: parseInt(statusCode, 10),
+        status,
         headers,
       },
     ),
@@ -297,7 +313,7 @@ function generateStreamingResponse(
   logger: Logger,
   schema: Schema | ReferenceObject,
   pathPattern: string,
-  statusCode: string,
+  status: number,
   contentType: string,
   streamingOptions: StreamingOptions,
 ): Response {
@@ -332,7 +348,7 @@ function generateStreamingResponse(
   }
 
   return new Response(stream, {
-    status: parseInt(statusCode, 10),
+    status,
     headers,
   });
 }
@@ -363,10 +379,10 @@ function generateFromSchemaObject(
  * Resolve a Location header value for 3xx responses.
  * Priority: 1) header example, 2) schema default, 3) /_x-steady/redirected.
  */
-function resolveLocationHeader(
+function declaredLocation(
   specDoc: OpenAPISpec,
   responseObj: ResponseObject,
-): string {
+): string | null {
   if (responseObj.headers) {
     // Find Location header (case-insensitive)
     const locationKey = Object.keys(responseObj.headers).find(
@@ -407,8 +423,7 @@ function resolveLocationHeader(
       }
     }
   }
-  // 3) Synthetic fallback
-  return "/_x-steady/redirected";
+  return null;
 }
 
 /**

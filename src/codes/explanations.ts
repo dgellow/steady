@@ -209,9 +209,11 @@ const EXPLANATIONS: Record<ECode, Explanation> = {
 
   E1010: {
     description:
-      "An operation has no responses object defined. Steady returns\n" +
-      "204 No Content for these endpoints. The diagnostic appears at\n" +
-      "startup and alongside any runtime request validation results.",
+      "An operation has no responses: its responses object is missing,\n" +
+      "empty, or holds only extensions. Steady answers 200 for these\n" +
+      "endpoints, with {} when the client accepts JSON. The diagnostic\n" +
+      "appears at startup and alongside any runtime request validation\n" +
+      "results.",
     reasoning:
       "This is a spec issue. The responses object is required by the\n" +
       "OpenAPI spec. Missing responses hide coverage gaps: a passing\n" +
@@ -221,9 +223,10 @@ const EXPLANATIONS: Record<ECode, Explanation> = {
       "    /users:\n" +
       "      post:\n" +
       "        summary: Create user\n" +
-      "        # no responses defined, Steady returns 204",
+      "        responses: {}      # nothing to answer with",
     fix: "Add at least one response (typically 200 or 201) with a schema\n" +
       "describing what the API returns.",
+    seeAlso: ["E1019"],
   },
 
   E1011: {
@@ -307,23 +310,22 @@ const EXPLANATIONS: Record<ECode, Explanation> = {
 
   E1015: {
     description:
-      "The spec uses a keyword that's not recognized at this location\n" +
-      "according to the OpenAPI metaschema. Steady ignores unrecognized\n" +
-      "keywords and serves the spec normally.",
+      "The spec writes something in a form the OpenAPI specification\n" +
+      "does not define, but whose meaning is clear. Steady reads it with\n" +
+      "that meaning:\n" +
+      "  exclusiveMinimum / exclusiveMaximum as a number in 3.0.x, or as\n" +
+      "  a boolean in 3.1.x\n" +
+      '  a response range in lowercase, e.g. "2xx" for 2XX',
     reasoning:
-      "This is a spec note. It doesn't affect Steady's behavior, but\n" +
-      "other OpenAPI tools may reject the spec. Common examples:\n" +
-      "unevaluatedProperties in places the spec doesn't expect it,\n" +
-      "or vendor extensions in non-extension positions.",
-    example: "  components:\n" +
-      "    schemas:\n" +
-      "      Pet:\n" +
-      "        type: object\n" +
-      "        unevaluatedProperties: false  # not recognized here",
-    fix: "You can safely ignore this if Steady is your only consumer.\n" +
-      "If you need to pass other OpenAPI validators, remove or relocate\n" +
-      "the unrecognized keyword.",
-    seeAlso: ["E1006"],
+      "This is a spec note. It does not change what Steady does, but\n" +
+      "other OpenAPI tools may read the spec differently or reject it.",
+    example: "  responses:\n" +
+      "    2xx:                      # read as 2XX\n" +
+      "      description: Success",
+    fix: "You can ignore this if Steady is your only consumer. Otherwise\n" +
+      "write the form the specification defines: 2XX, and the type of\n" +
+      "exclusiveMinimum / exclusiveMaximum for the spec's version.",
+    seeAlso: ["E1025"],
   },
 
   E1016: {
@@ -348,17 +350,16 @@ const EXPLANATIONS: Record<ECode, Explanation> = {
   },
 
   E1017: {
-    description:
-      "A 3xx redirect response is defined without a Location header.\n" +
-      "HTTP redirects require a Location header per RFC 9110. Without\n" +
-      "it, HTTP clients and SDKs will fail when they receive the\n" +
-      "redirect because they don't know where to redirect to.",
+    description: "A 301, 302, 303, 307 or 308 response is defined without a\n" +
+      "Location header. These are the statuses a client follows to the\n" +
+      "URI in Location (RFC 9110, section 15.4: the server SHOULD send\n" +
+      "it for 301, 302, 307 and 308, and a 303 names its target by it).\n" +
+      "An SDK that follows redirects fails when Location is missing.",
     reasoning:
-      "This is a spec issue. The OpenAPI spec defines a redirect status\n" +
-      "code (301, 302, 303, 307, 308, etc.) but doesn't declare the\n" +
-      "Location header that the HTTP spec requires. Steady injects a\n" +
-      "synthetic Location header at runtime so SDKs don't crash, but\n" +
-      "the spec should be fixed.",
+      "This is a spec issue. The spec defines a redirect but not where\n" +
+      "it leads. Steady sends a synthetic Location header at runtime so\n" +
+      "SDKs don't crash, but the spec should be fixed. 300 and 304 are\n" +
+      "3xx without a Location to follow, and are not reported.",
     example: "  /cards:\n" +
       "    post:\n" +
       "      responses:\n" +
@@ -378,7 +379,7 @@ const EXPLANATIONS: Record<ECode, Explanation> = {
       "\n" +
       "Steady uses the example, then schema default, then falls\n" +
       "back to /_x-steady/redirected if neither is provided.",
-    seeAlso: ["E1010"],
+    seeAlso: ["E1019"],
   },
 
   E1018: {
@@ -411,21 +412,26 @@ const EXPLANATIONS: Record<ECode, Explanation> = {
 
   E1019: {
     description:
-      "An operation defines only error responses (4xx, 5xx) or `default`,\n" +
-      "with no 2xx success status code. The mock server has no success\n" +
-      "response to return, so it picks the first defined status (often 500),\n" +
-      "making every valid request look like a server error.",
+      "An operation declares no response that a valid request can get:\n" +
+      "only errors (4xx, 5xx), or only interim responses (100, 102,\n" +
+      "103). Steady answers a valid request with the response it\n" +
+      "prefers among those declared, in this order: a success (200,\n" +
+      "201, 204, any other 2xx, 2XX), a redirect (3xx), 101, default\n" +
+      "(as 200), then an error (4xx before 5xx). When only errors are\n" +
+      "left, every valid request looks like a failure.",
     reasoning:
-      "OpenAPI requires a responses object with at least one response code.\n" +
-      "Without a 2xx response, there is no way for a mock server to\n" +
-      "signal success. This is almost always a spec authoring oversight.",
+      "This is a spec issue. An SDK test of this operation sees an error\n" +
+      "for a correct request, so it cannot test the success path. It is\n" +
+      "almost always an authoring oversight. An operation with only a\n" +
+      "redirect or only default is not reported: the mock answers with\n" +
+      "that response.",
     example: "  /delivery-option:\n" +
       "    post:\n" +
       "      responses:\n" +
-      "        '500':               # Only error code defined\n" +
-      "          description: Internal Server error\n" +
-      "        default:\n" +
-      "          description: Unexpected error",
+      "        '400':               # Only errors defined\n" +
+      "          description: Bad request\n" +
+      "        '500':\n" +
+      "          description: Internal Server error",
     fix: "Add a 200 or appropriate 2xx response to define the expected\n" +
       "success behavior for the operation.",
     seeAlso: ["E1010"],
@@ -558,6 +564,24 @@ const EXPLANATIONS: Record<ECode, Explanation> = {
       "object with patternProperties gets no additional-property errors.\n" +
       "Schemas under if, then, else and dependentSchemas are not applied.",
     seeAlso: ["E1015"],
+  },
+
+  E1025: {
+    description:
+      'A key of a responses object is not a status code ("200"), a\n' +
+      'range ("1XX" to "5XX"), "default" or an extension ("x-..."),\n' +
+      'e.g. "200 OK", "20" or "Default". Steady ignores the response\n' +
+      "under it.",
+    reasoning:
+      "This is a spec issue. The Responses Object (OpenAPI 3.0.3 and\n" +
+      "3.1.0) allows exactly these keys. A key that is none of them\n" +
+      "describes no status, so the response under it is never served\n" +
+      "and never used to check anything.",
+    example: "  responses:\n" +
+      "    '200 OK':                # not a status code\n" +
+      "      description: Success",
+    fix: 'Rename the key to the status code it means, e.g. "200".',
+    seeAlso: ["E1015", "E1010"],
   },
 
   // ── E2xxx: Routing ──────────────────────────────────────────────────

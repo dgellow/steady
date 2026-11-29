@@ -290,19 +290,6 @@ export class OpenAPISpec {
   }
 
   /**
-   * Whether an operation has at least one response defined.
-   */
-  hasResponses(pathPattern: string, method: string): boolean {
-    const pathItem = this.spec.paths[pathPattern];
-    if (!pathItem) return false;
-
-    const operation = this.getOperation(pathItem, method);
-    if (!operation) return false;
-
-    return Object.keys(operation.responses ?? {}).length > 0;
-  }
-
-  /**
    * Accepted content types for a request body.
    * Returns the keys of requestBody.content, or null if no requestBody.
    */
@@ -335,27 +322,24 @@ export class OpenAPISpec {
   }
 
   /**
-   * Resolved response object for an operation and status code.
-   * Handles $ref resolution. Returns null if not found.
+   * The Response Object of an operation under a key of its Responses
+   * Object (a key `selectResponse` chose), with a `$ref` resolved. Null when
+   * there is none.
    */
   getResponseObject(
     pathPattern: string,
     method: string,
-    statusCode: string,
+    key: string,
   ): ResponseObject | null {
     const pathItem = this.spec.paths[pathPattern];
     if (!pathItem) return null;
 
     const operation = this.getOperation(pathItem, method);
-    if (!operation) return null;
+    if (!operation?.responses) return null;
 
-    // Try exact code, then wildcard (e.g. "2XX"), then "default"
-    const { responses } = operation;
-    if (!responses) return null;
-    const wildcard = statusCode.slice(0, 1) + "XX";
-    const responseObjOrRef = responses[statusCode] ??
-      responses[wildcard] ??
-      responses["default"];
+    const responseObjOrRef = Object.hasOwn(operation.responses, key)
+      ? operation.responses[key]
+      : undefined;
     if (!responseObjOrRef) return null;
 
     // Resolve $ref if needed

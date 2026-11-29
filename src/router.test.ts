@@ -96,13 +96,13 @@ Deno.test("Router", async (t) => {
     }
   });
 
-  await t.step("match includes statusCode", () => {
+  await t.step("match includes the selected response", () => {
     const router = new Router({ "/users": { post: POST_OP } });
     const result = router.match({ path: "/users", method: "post" });
 
     assertEquals(result.matched, true);
     if (result.matched) {
-      assertEquals(result.statusCode, "201");
+      assertEquals(result.response, { status: 201, key: "201" });
     }
   });
 

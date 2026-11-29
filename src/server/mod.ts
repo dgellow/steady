@@ -321,7 +321,7 @@ export class MockServer {
     }
 
     const {
-      statusCode,
+      response: selected,
       pathPattern,
       pathParams,
       consumedQueryParams,
@@ -478,16 +478,14 @@ export class MockServer {
       const streamingOptions = getEffectiveStreamingOptions(req, this.config);
       streamingOptions.generatorOptions = generatorOptions;
 
-      // When the operation defines no response for this status, its
-      // `responses` is empty or was unreadable. That is a spec issue,
-      // reported at startup (E1010, E1023). The request was still received
-      // and validated, so it gets the status without content, not a server
+      // When no member of `responses` describes a response, the operation
+      // has none or they were unreadable. That is a spec issue, reported at
+      // startup (E1010, E1023). The request was still received and
+      // validated, so it gets the status without content, not a server
       // error.
-      const responseObj = this.specDoc.getResponseObject(
-        pathPattern,
-        method,
-        statusCode,
-      ) ?? { description: "" };
+      const responseObj = (selected.key !== null
+        ? this.specDoc.getResponseObject(pathPattern, method, selected.key)
+        : null) ?? { description: "" };
 
       const { response, body: responseBody, minimal, nullBodyStripped } =
         generateResponseFromObject(
@@ -496,7 +494,7 @@ export class MockServer {
           this.collector,
           req.headers.get("Accept"),
           responseObj,
-          statusCode,
+          selected,
           path,
           method,
           pathPattern,
@@ -510,7 +508,7 @@ export class MockServer {
       }
 
       const timing = Math.round(performance.now() - startTime);
-      const status = parseInt(statusCode, 10);
+      const { status } = selected;
 
       // Track failed responses
       if (status >= 400) {

@@ -14,8 +14,13 @@ import type {
 } from "@steady/openapi";
 import {
   indexDocument,
+  isInterimStatus,
+  isNullBodyStatus,
+  isRedirectStatus,
+  parseResponseKey,
   type ReferenceResolution,
   resolveReference,
+  selectResponse,
 } from "@steady/openapi";
 import {
   formatFragmentPointer,
@@ -83,11 +88,8 @@ export function analyzeSpec(
   diagnostics.push(...checkQuestionMarkInParams(spec));
   diagnostics.push(...checkDuplicatePathPatterns(spec));
   diagnostics.push(...checkDuplicatePathParamNames(spec));
-  diagnostics.push(...checkMissingResponses(spec));
+  diagnostics.push(...checkResponses(spec));
   diagnostics.push(...checkInvalidComponentNames(spec));
-  diagnostics.push(...checkRedirectsWithoutLocation(spec));
-  diagnostics.push(...checkNullBodyWithContent(spec));
-  diagnostics.push(...checkNoSuccessResponse(spec));
   diagnostics.push(...checkUnconventionalRequestBody(spec));
   diagnostics.push(...checkInvalidContentTypeKeys(spec));
   timer?.stop("structural");
@@ -525,9 +527,15 @@ function checkDuplicatePathParamNames(spec: OpenAPIRaw): Diagnostic[] {
   return diagnostics;
 }
 
-// ── E1010: Missing responses object ─────────────────────────────────
+// ── Responses: E1010, E1015, E1017, E1018, E1019, E1025 ─────────────
 
-function checkMissingResponses(spec: OpenAPIRaw): Diagnostic[] {
+/**
+ * The members of each operation's Responses Object, read by
+ * `parseResponseKey`, and the response the mock answers with
+ * (`selectResponse`). The router reads them the same way, so what is said
+ * here is what a request gets.
+ */
+function checkResponses(spec: OpenAPIRaw): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
 
   for (const [path, pathItem] of Object.entries(spec.paths)) {
@@ -537,166 +545,148 @@ function checkMissingResponses(spec: OpenAPIRaw): Diagnostic[] {
       const operation = pathItem[method];
       if (!operation) continue;
 
-      if (
-        !operation.responses ||
-        Object.keys(operation.responses).length === 0
-      ) {
+      const operationName = `${method.toUpperCase()} ${path}`;
+      const responses = operation.responses ?? {};
+      const at = (...segments: string[]) =>
+        formatFragmentPointer([
+          "paths",
+          path,
+          method,
+          "responses",
+          ...segments,
+        ]);
+
+      // Members other than extensions, and those that name a response.
+      let members = 0;
+      const interim: string[] = [];
+
+      for (const [key, value] of Object.entries(responses)) {
+        const parsed = parseResponseKey(key);
+        if (parsed.kind === "extension") continue;
+        members++;
+
+        if (parsed.kind === "invalid") {
+          diagnostics.push(
+            specDiagnostic(
+              "E1025",
+              at(key),
+              `Response key ${
+                JSON.stringify(key)
+              } on ${operationName} is not a status code, a range or "default"`,
+              {
+                suggestion:
+                  'Use a status code such as "200", a range such as "2XX", or "default". Steady ignores the response under this key',
+              },
+            ),
+          );
+          continue;
+        }
+
+        if (parsed.kind === "range" && parsed.lowercase) {
+          diagnostics.push(
+            specDiagnostic(
+              "E1015",
+              at(key),
+              `Response key ${
+                JSON.stringify(key)
+              } on ${operationName} writes the range in lowercase; OpenAPI defines ranges as ${parsed.range}XX`,
+              {
+                suggestion:
+                  `Steady reads it as the range ${parsed.range}XX, but other tools may not. Write it as "${parsed.range}XX"`,
+              },
+            ),
+          );
+        }
+
+        if (parsed.kind !== "status") continue;
+        const { status } = parsed;
+        if (isInterimStatus(status)) {
+          interim.push(key);
+          continue;
+        }
+
+        const response = resolveIfReference(spec, value);
+        if (!isObject(response)) continue;
+
+        if (isRedirectStatus(status)) {
+          const headers = response.headers;
+          const hasLocation = isObject(headers) &&
+            Object.keys(headers).some((h) => h.toLowerCase() === "location");
+          if (!hasLocation) {
+            diagnostics.push(
+              specDiagnostic(
+                "E1017",
+                at(key),
+                `${key} response on ${operationName} has no Location header. A ${status} redirect names its target in Location (RFC 9110, section 15.4)`,
+                {
+                  suggestion:
+                    "Add a Location header with an example value, e.g. headers: { Location: { schema: { type: string }, example: '/resource/123' } }. Without one, Steady redirects to /_x-steady/redirected.",
+                },
+              ),
+            );
+          }
+        }
+
+        if (isNullBodyStatus(status)) {
+          const content = response.content;
+          if (isObject(content) && Object.keys(content).length > 0) {
+            diagnostics.push(
+              specDiagnostic(
+                "E1018",
+                at(key),
+                `${key} response on ${operationName} defines body content, but HTTP ${status} must not have a body`,
+                {
+                  suggestion:
+                    `Remove the content field from the ${key} response. Steady will strip the body at runtime to avoid crashes`,
+                },
+              ),
+            );
+          }
+        }
+      }
+
+      if (members === 0) {
         diagnostics.push(
           specDiagnostic(
             "E1010",
-            formatFragmentPointer(["paths", path, method, "responses"]),
-            `Operation ${method.toUpperCase()} ${path} has no response definitions`,
+            at(),
+            `Operation ${operationName} has no response definitions`,
             {
               suggestion:
                 "Every operation should define at least one response status code",
             },
           ),
         );
+        continue;
       }
-    }
-  }
 
-  return diagnostics;
-}
-
-// ── E1017: Redirect without Location header ─────────────────────────
-
-function checkRedirectsWithoutLocation(spec: OpenAPIRaw): Diagnostic[] {
-  const diagnostics: Diagnostic[] = [];
-
-  for (const [path, pathItem] of Object.entries(spec.paths)) {
-    if (!pathItem) continue;
-
-    for (const method of HTTP_METHODS) {
-      const operation = pathItem[method];
-      if (!operation?.responses) continue;
-
-      for (
-        const [statusCode, responseOrRef] of Object.entries(
-          operation.responses,
-        )
-      ) {
-        // Only check 3xx status codes
-        const code = parseInt(statusCode, 10);
-        if (isNaN(code) || code < 300 || code >= 400) continue;
-
-        const responseObj = resolveIfReference(spec, responseOrRef);
-        if (!isObject(responseObj)) continue;
-
-        // Check if Location header is defined (case-insensitive)
-        const headers = responseObj.headers;
-        const hasLocation = isObject(headers) &&
-          Object.keys(headers).some((h) => h.toLowerCase() === "location");
-
-        if (!hasLocation) {
-          diagnostics.push(
-            specDiagnostic(
-              "E1017",
-              formatFragmentPointer([
-                "paths",
-                path,
-                method,
-                "responses",
-                statusCode,
-              ]),
-              `${statusCode} response on ${method.toUpperCase()} ${path} has no Location header. HTTP redirects require Location per RFC 9110`,
-              {
-                suggestion:
-                  "Add a Location header with an example value, e.g. headers: { Location: { schema: { type: string }, example: '/resource/123' } }. Without one, Steady redirects to /_x-steady/redirected.",
-              },
-            ),
-          );
-        }
-      }
-    }
-  }
-
-  return diagnostics;
-}
-
-// ── E1018: Null-body status code with response content ──────────────
-
-/** Status codes that MUST NOT have a response body per HTTP semantics. */
-const NULL_BODY_STATUSES = new Set(["101", "204", "205", "304"]);
-
-function checkNullBodyWithContent(spec: OpenAPIRaw): Diagnostic[] {
-  const diagnostics: Diagnostic[] = [];
-
-  for (const [path, pathItem] of Object.entries(spec.paths)) {
-    if (!pathItem) continue;
-
-    for (const method of HTTP_METHODS) {
-      const operation = pathItem[method];
-      if (!operation?.responses) continue;
-
-      for (
-        const [statusCode, responseOrRef] of Object.entries(
-          operation.responses,
-        )
-      ) {
-        if (!NULL_BODY_STATUSES.has(statusCode)) continue;
-
-        const responseObj = resolveIfReference(spec, responseOrRef);
-        if (!isObject(responseObj)) continue;
-
-        // Check if content is defined and non-empty
-        const content = responseObj.content;
-        if (!isObject(content) || Object.keys(content).length === 0) continue;
-
-        diagnostics.push(
-          specDiagnostic(
-            "E1018",
-            formatFragmentPointer([
-              "paths",
-              path,
-              method,
-              "responses",
-              statusCode,
-            ]),
-            `${statusCode} response on ${method.toUpperCase()} ${path} defines body content, but HTTP ${statusCode} must not have a body`,
-            {
-              suggestion:
-                `Remove the content field from the ${statusCode} response. Steady will strip the body at runtime to avoid crashes`,
-            },
-          ),
-        );
-      }
-    }
-  }
-
-  return diagnostics;
-}
-
-// ── E1019: No success response defined ──────────────────────────────
-
-function checkNoSuccessResponse(spec: OpenAPIRaw): Diagnostic[] {
-  const diagnostics: Diagnostic[] = [];
-
-  for (const [path, pathItem] of Object.entries(spec.paths)) {
-    if (!pathItem) continue;
-
-    for (const method of HTTP_METHODS) {
-      const operation = pathItem[method];
-      if (!operation?.responses) continue;
-
-      const statusCodes = Object.keys(operation.responses);
-      const hasSuccess = statusCodes.some((code) => {
-        if (code === "default") return false;
-        const num = parseInt(code, 10);
-        return num >= 200 && num < 300;
-      });
-
-      if (!hasSuccess) {
+      const selected = selectResponse(responses);
+      if (selected.key !== null && selected.status >= 400) {
+        const from = selected.key === String(selected.status)
+          ? ""
+          : ` (the ${selected.key} response)`;
         diagnostics.push(
           specDiagnostic(
             "E1019",
-            formatFragmentPointer(["paths", path, method, "responses"]),
-            `${method.toUpperCase()} ${path} has no 2xx success response (only ${
-              statusCodes.join(", ")
-            }). Mock server will return an error status for valid requests`,
+            at(),
+            `${operationName} declares no success response, so Steady answers every valid request with ${selected.status}${from}`,
             {
               suggestion:
-                "Add a 200 or 201 response to define the expected success behavior",
+                "Add the response the operation returns when it succeeds, e.g. 200 or 201",
+            },
+          ),
+        );
+      } else if (selected.key === null && interim.length > 0) {
+        diagnostics.push(
+          specDiagnostic(
+            "E1019",
+            at(),
+            `${operationName} declares only interim responses (${
+              interim.join(", ")
+            }), which are never a final answer, so Steady answers 200 with no content`,
+            {
+              suggestion:
+                "Add the response the operation returns when it succeeds, e.g. 200 or 201",
             },
           ),
         );
@@ -804,6 +794,8 @@ function checkInvalidContentTypeKeys(spec: OpenAPIRaw): Diagnostic[] {
             operation.responses,
           )
         ) {
+          const kind = parseResponseKey(statusCode).kind;
+          if (kind === "extension" || kind === "invalid") continue;
           const responseObj = isObject(responseOrRef) &&
               "$ref" in responseOrRef &&
               typeof responseOrRef.$ref === "string"

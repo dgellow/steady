@@ -455,38 +455,6 @@ Deno.test("OpenAPISpec", async (t) => {
     assertEquals(formBody!.schema.type, "object");
   });
 
-  // ── hasResponses ─────────────────────────────────────────────────
-
-  await t.step("returns true when responses exist", () => {
-    const spec = createSpec({
-      paths: {
-        "/users": {
-          get: {
-            responses: { "200": { description: "OK" } },
-          },
-        },
-      },
-    });
-    const doc = new OpenAPISpec(SchemaRegistry.fromSpec(spec));
-
-    assertEquals(doc.hasResponses("/users", "get"), true);
-  });
-
-  await t.step("returns false when responses is empty", () => {
-    const spec = createSpec({
-      paths: {
-        "/users": {
-          get: {
-            responses: {},
-          },
-        },
-      },
-    });
-    const doc = new OpenAPISpec(SchemaRegistry.fromSpec(spec));
-
-    assertEquals(doc.hasResponses("/users", "get"), false);
-  });
-
   // ── resolveSchema ────────────────────────────────────────────────
 
   await t.step("resolves schema by JSON pointer", () => {
@@ -542,74 +510,64 @@ Deno.test("OpenAPISpec", async (t) => {
 
   // ── getResponseObject ───────────────────────────────────────────
 
-  await t.step("returns response for exact status code", () => {
-    const spec = createSpec({
-      paths: {
-        "/users": {
-          get: {
-            responses: { "200": { description: "OK" } },
-          },
-        },
-      },
-    });
-    const doc = new OpenAPISpec(SchemaRegistry.fromSpec(spec));
-    const resp = doc.getResponseObject("/users", "get", "200");
-
-    assertEquals(resp !== null, true);
-    assertEquals(resp!.description, "OK");
-  });
-
-  await t.step("falls back to wildcard 2XX when exact code missing", () => {
-    const spec = createSpec({
-      paths: {
-        "/push": {
-          post: {
-            responses: { "2XX": { description: "Success" } },
-          },
-        },
-      },
-    });
-    const doc = new OpenAPISpec(SchemaRegistry.fromSpec(spec));
-    const resp = doc.getResponseObject("/push", "post", "200");
-
-    assertEquals(resp !== null, true);
-    assertEquals(resp!.description, "Success");
-  });
-
-  await t.step("falls back to default when exact and wildcard missing", () => {
+  await t.step("returns the response under a key, whatever kind of key", () => {
     const spec = createSpec({
       paths: {
         "/items": {
           get: {
-            responses: { "default": { description: "Fallback" } },
-          },
-        },
-      },
-    });
-    const doc = new OpenAPISpec(SchemaRegistry.fromSpec(spec));
-    const resp = doc.getResponseObject("/items", "get", "200");
-
-    assertEquals(resp !== null, true);
-    assertEquals(resp!.description, "Fallback");
-  });
-
-  await t.step("prefers exact code over wildcard", () => {
-    const spec = createSpec({
-      paths: {
-        "/items": {
-          post: {
             responses: {
+              "200": { description: "OK" },
               "2XX": { description: "Success" },
-              "201": { description: "Created" },
+              "2xx": { description: "Lowercase" },
+              default: { description: "Fallback" },
             },
           },
         },
       },
     });
     const doc = new OpenAPISpec(SchemaRegistry.fromSpec(spec));
-    const resp = doc.getResponseObject("/items", "post", "201");
+    const expected: Record<string, string> = {
+      "200": "OK",
+      "2XX": "Success",
+      "2xx": "Lowercase",
+      default: "Fallback",
+    };
+    for (const [key, description] of Object.entries(expected)) {
+      assertEquals(
+        doc.getResponseObject("/items", "get", key)?.description,
+        description,
+      );
+    }
+  });
 
-    assertEquals(resp !== null, true);
-    assertEquals(resp!.description, "Created");
+  await t.step("resolves a response $ref", () => {
+    const spec = createSpec({
+      paths: {
+        "/items": {
+          get: {
+            responses: { "2XX": { $ref: "#/components/responses/Ok" } },
+          },
+        },
+      },
+      components: { responses: { Ok: { description: "Shared" } } },
+    });
+    const doc = new OpenAPISpec(SchemaRegistry.fromSpec(spec));
+    assertEquals(
+      doc.getResponseObject("/items", "get", "2XX")?.description,
+      "Shared",
+    );
+  });
+
+  await t.step("null for a key the operation does not have", () => {
+    const spec = createSpec({
+      paths: {
+        "/items": {
+          get: { responses: { "200": { description: "OK" } } },
+        },
+      },
+    });
+    const doc = new OpenAPISpec(SchemaRegistry.fromSpec(spec));
+    assertEquals(doc.getResponseObject("/items", "get", "201"), null);
+    assertEquals(doc.getResponseObject("/items", "get", "constructor"), null);
   });
 });
