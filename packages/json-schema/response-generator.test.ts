@@ -1322,3 +1322,44 @@ Deno.test("RegistryResponseGenerator - schema maxItems wins over generator optio
   // to maxItems when option arrayMin would otherwise exceed it.
   assertEquals(result.length, 2);
 });
+
+Deno.test("RegistryResponseGenerator - a large maxLength or maxItems is a bound, not a size", () => {
+  // amazonaws.com budgets declares maxLength: 2147483647 on a string; a
+  // length drawn up to the bound allocated gigabytes. maxItems: 100 drew
+  // up to 100 items, at every level of nesting.
+  const schema: Schema = {
+    type: "object",
+    required: ["address", "roles"],
+    properties: {
+      address: { type: "string", minLength: 1, maxLength: 2147483647 },
+      roles: {
+        type: "array",
+        maxItems: 100,
+        items: {
+          type: "array",
+          maxItems: 1000000,
+          items: { type: "string", maxLength: 1000000 },
+        },
+      },
+    },
+  };
+  const registry = createRegistry(schema);
+  for (let seed = 1; seed <= 20; seed++) {
+    const result = new RegistryResponseGenerator(registry, { seed })
+      .generateFromSchema(schema) as {
+        address: string;
+        roles: string[][];
+      };
+    assertEquals(result.address.length >= 1, true);
+    assertEquals(result.address.length <= 10, true, `seed ${seed}`);
+    assertEquals(result.roles.length, 1);
+    assertEquals(result.roles[0]?.length, 1);
+    assertEquals((result.roles[0]?.[0]?.length ?? 0) <= 10, true);
+  }
+  assertGeneratedMatchesSchema(
+    schema,
+    new RegistryResponseGenerator(registry, { seed: 1 }).generateFromSchema(
+      schema,
+    ),
+  );
+});
