@@ -72,6 +72,16 @@ export function isJsonMediaType(essence: MediaTypeEssence): boolean {
     essence.endsWith("+json");
 }
 
+/**
+ * YAML: application/yaml (RFC 9512), the earlier application/x-yaml,
+ * text/yaml and text/x-yaml, and the +yaml suffix.
+ */
+export function isYamlMediaType(essence: MediaTypeEssence): boolean {
+  return essence === "application/yaml" || essence === "application/x-yaml" ||
+    essence === "text/yaml" || essence === "text/x-yaml" ||
+    essence.endsWith("+yaml");
+}
+
 /** Type guard for wildcard media type. */
 export function isWildcard(
   essence: MediaTypeEssence,
@@ -224,26 +234,33 @@ export interface NegotiatedMediaType {
  *
  * For each available entry the most specific overlapping Accept range decides
  * its weight (RFC 9110 section 12.5.1), so "text/plain;q=0" excludes
- * text/plain even next to a full wildcard. The highest weight wins. Equal
- * weights are ordered by position in the Accept header, then by position in
- * `available`. Returns null when nothing is acceptable.
+ * text/plain even next to a full wildcard. The highest weight wins. Between
+ * equal weights the client has no preference, and the server chooses:
+ * `rank`, when given, orders them (lower first); then position in the
+ * Accept header, then position in `available`. Returns null when nothing
+ * is acceptable.
  */
 export function negotiateMediaType(
   accept: readonly AcceptEntry[],
   available: readonly MediaTypeEssence[],
+  rank?: (essence: MediaTypeEssence) => number,
 ): NegotiatedMediaType | null {
-  let best: { index: number; entry: AcceptEntry; position: number } | null =
-    null;
+  let best:
+    | { index: number; entry: AcceptEntry; position: number; rank: number }
+    | null = null;
 
   for (const [index, candidate] of available.entries()) {
     const governing = governingEntry(accept, candidate);
     if (governing === null || governing.entry.q === 0) continue;
+    const candidateRank = rank?.(candidate) ?? 0;
 
     if (
       best === null || governing.entry.q > best.entry.q ||
-      (governing.entry.q === best.entry.q && governing.position < best.position)
+      (governing.entry.q === best.entry.q &&
+        (candidateRank < best.rank ||
+          (candidateRank === best.rank && governing.position < best.position)))
     ) {
-      best = { index, ...governing };
+      best = { index, ...governing, rank: candidateRank };
     }
   }
 

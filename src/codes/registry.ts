@@ -57,6 +57,7 @@ export type ECode =
   | "E1026"
   | "E1027"
   | "E1028"
+  | "E1029"
   // E2xxx: Routing
   | "E2001"
   | "E2002"
@@ -266,6 +267,12 @@ const CODES: Record<ECode, ECodeDefinition> = {
   E1028: {
     title: "Parameter style not defined for its location",
     severity: "warning",
+    category: "spec-issue",
+    context: "startup",
+  },
+  E1029: {
+    title: "Structured body Steady cannot write in its media type",
+    severity: "info",
     category: "spec-issue",
     context: "startup",
   },

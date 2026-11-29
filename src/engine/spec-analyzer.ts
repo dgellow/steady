@@ -45,7 +45,8 @@ import {
 } from "@steady/json-schema";
 import type { Diagnostic, DiagnosticDisplay } from "../diagnostic.ts";
 import { type ECode, getCode, hasCode } from "../codes/registry.ts";
-import { getMediaType } from "../media-type.ts";
+import { getMediaType, isStreamingMediaType } from "../media-type.ts";
+import { writesStructured } from "../body-writer.ts";
 import type { PipelineTimer } from "../timing.ts";
 import { HTTP_METHODS, type HttpMethod } from "../types.ts";
 
@@ -101,6 +102,7 @@ export function analyzeSpec(
   diagnostics.push(...checkDuplicatePathPatterns(paths));
   diagnostics.push(...checkDuplicatePathParamNames(paths));
   diagnostics.push(...checkResponses(spec, paths));
+  diagnostics.push(...checkUnwritableBodies(spec, paths));
   diagnostics.push(...checkInvalidComponentNames(spec));
   diagnostics.push(...checkUnconventionalRequestBody(paths));
   diagnostics.push(...checkInvalidContentTypeKeys(spec, paths));
@@ -440,6 +442,111 @@ function isResolvedParamInfo(v: unknown): v is ResolvedParamInfo {
 function resolveLocalRef(spec: OpenAPIRaw, ref: string): unknown {
   const result = resolveReference(spec, ref);
   return result.found ? result.value : null;
+}
+
+// ── E1029: Structured bodies Steady cannot write ────────────────────
+
+/**
+ * A structured body (an object or an array, by schema or example) in a
+ * media type Steady has no writer for, in the response it serves for an
+ * operation. One note per media type, with how often and where first.
+ */
+function checkUnwritableBodies(
+  spec: OpenAPIRaw,
+  paths: PathsReading,
+): Diagnostic[] {
+  const byType = new Map<string, { count: number; first: FragmentPointer }>();
+  for (const located of operationsOf(paths)) {
+    const responses = located.operation.responses ?? {};
+    const selected = selectResponse(responses);
+    if (selected.key === null) continue;
+    const response = resolveIfReference(spec, responses[selected.key]);
+    if (!isObject(response) || !isObject(response.content)) continue;
+    for (const [key, mediaType] of Object.entries(response.content)) {
+      const essence = getMediaType(key);
+      if (essence === null || writesStructured(essence)) continue;
+      if (isStreamingMediaType(essence) || !isObject(mediaType)) continue;
+      if (!declaresStructuredBody(spec, mediaType)) continue;
+      const entry = byType.get(essence);
+      if (entry) entry.count++;
+      else {
+        byType.set(essence, {
+          count: 1,
+          first: formatFragmentPointer([
+            ...located.at,
+            "responses",
+            selected.key,
+            "content",
+            key,
+          ]),
+        });
+      }
+    }
+  }
+  return [...byType].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map((
+    [essence, { count, first }],
+  ) =>
+    specDiagnostic(
+      "E1029",
+      first,
+      `The spec declares an object or array body for ${essence} in ${count} ${
+        count === 1 ? "response" : "responses"
+      }. Steady sends it as JSON text`,
+      {
+        suggestion:
+          `No action needed. A client that asks for ${essence} gets JSON text, marked with X-Steady-Response-Warning: serialized-as-json; without Accept, Steady picks a JSON or YAML type the response offers`,
+        expected: essence,
+        actual: count,
+      },
+    )
+  );
+}
+
+/** Whether a Media Type Object's schema or example is an object or array. */
+function declaresStructuredBody(
+  spec: OpenAPIRaw,
+  mediaType: Record<string, unknown>,
+): boolean {
+  const structured = (value: unknown) =>
+    typeof value === "object" && value !== null;
+  if (mediaType.example !== undefined) return structured(mediaType.example);
+  if (isObject(mediaType.examples)) {
+    const first = Object.values(mediaType.examples)[0];
+    const example = resolveIfReference(spec, first);
+    if (isObject(example) && "value" in example) {
+      return structured(example.value);
+    }
+  }
+  return isStructuredSchema(spec, mediaType.schema, 0);
+}
+
+/**
+ * A schema whose values are objects or arrays: by `type`, by `properties`
+ * or `items`, or by every member of its composition. Through `$ref`.
+ */
+function isStructuredSchema(
+  spec: OpenAPIRaw,
+  value: unknown,
+  depth: number,
+): boolean {
+  if (depth > 16) return false;
+  const schema = resolveIfReference(spec, value);
+  if (!isObject(schema)) return false;
+  const types = Array.isArray(schema.type) ? schema.type : [schema.type];
+  if (types.includes("object") || types.includes("array")) {
+    return types.every((t) => t === "object" || t === "array" || t === "null");
+  }
+  if (schema.type !== undefined) return false;
+  if (schema.properties !== undefined || schema.items !== undefined) {
+    return true;
+  }
+  for (const keyword of ["allOf", "oneOf", "anyOf"]) {
+    const members = schema[keyword];
+    if (Array.isArray(members) && members.length > 0) {
+      return members.some((m) => isStructuredSchema(spec, m, depth + 1));
+    }
+  }
+  return false;
 }
 
 /** `value`, or the object its `$ref` names when it is a reference. */

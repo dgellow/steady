@@ -705,8 +705,10 @@ Deno.test({
         ["text/plain;q=.2, application/json;q=.9", "application/json"],
         // Subtype wildcard.
         ["application/*", "application/json"],
-        // Wildcard: first content type declared by the spec.
-        ["*/*", "text/plain"],
+        // Wildcard: the client weighs every type alike, and Steady takes
+        // the one it writes structured values in. The order of a content
+        // map means nothing in OpenAPI.
+        ["*/*", "application/json"],
         // Nothing acceptable: the mock still answers with the first type.
         ["image/png", "text/plain"],
       ];

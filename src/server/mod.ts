@@ -517,33 +517,48 @@ export class MockServer {
         ? this.specDoc.getResponseObject(pathPattern, method, selected.key)
         : null) ?? { description: "" };
 
-      const { response, body: responseBody, minimal, nullBodyStripped } =
-        generateResponseFromObject(
-          this.specDoc,
-          this.logger,
-          this.collector,
-          req.headers.get("Accept"),
-          responseObj,
-          selected,
-          path,
-          method,
-          pathPattern,
-          generatorOptions,
-          streamingOptions,
-        );
+      const {
+        response,
+        body: responseBody,
+        minimal,
+        nullBodyStripped,
+        serializedAsJson,
+      } = generateResponseFromObject(
+        this.specDoc,
+        this.logger,
+        this.collector,
+        req.headers.get("Accept"),
+        responseObj,
+        selected,
+        path,
+        method,
+        pathPattern,
+        generatorOptions,
+        streamingOptions,
+      );
 
-      // Add response warning header for minimal responses
-      if (minimal) {
-        response.headers.set("X-Steady-Response-Warning", "minimal");
+      // What the response is not, that the spec asks for: a body shorter
+      // than its schema allows for, a body the status cannot carry, a
+      // structured body written as JSON text in another media type.
+      const warnings = [
+        ...(nullBodyStripped ? ["null-body-stripped"] : []),
+        ...(minimal ? ["minimal"] : []),
+        ...(serializedAsJson ? ["serialized-as-json"] : []),
+      ];
+      if (minimal || serializedAsJson) {
+        response.headers.set(
+          "X-Steady-Response-Warning",
+          warnings.filter((w) =>
+            w !== "null-body-stripped"
+          ).join(", "),
+        );
       }
 
       const timing = Math.round(performance.now() - startTime);
       const { status } = selected;
 
-      const responseWarning = nullBodyStripped
-        ? "null-body-stripped"
-        : minimal
-        ? "minimal"
+      const responseWarning = warnings.length > 0
+        ? warnings.join(", ")
         : undefined;
 
       logRequestEvent(this.config, this.logger, {

@@ -41,7 +41,7 @@ const EXPECTED: Record<string, string[]> = {
     "E1021",
     "E1028",
   ],
-  "spec-issue/info": ["E1015", "E1024", "E1026"],
+  "spec-issue/info": ["E1015", "E1024", "E1026", "E1029"],
 
   // Request: the SDK sent it wrong. These reject.
   "sdk-issue/error": [

@@ -16,6 +16,7 @@ export {
   isStreamingMediaType,
   isUrlEncoded,
   isWildcard,
+  isYamlMediaType,
   negotiateMediaType,
   parseAccept,
 } from "@steady/media-type";
