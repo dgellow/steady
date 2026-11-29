@@ -9,8 +9,11 @@ import type { Diagnostic } from "../diagnostic.ts";
 import type { DiagnosticCollector } from "../diagnostics/collector.ts";
 import type { SessionStore } from "../session/store.ts";
 import type { PipelineTimer } from "../timing.ts";
-import type { HttpMethod } from "../types.ts";
-import { type PathItemObject, readPaths } from "@steady/openapi";
+import {
+  type HttpMethod,
+  type PathItemObject,
+  readPaths,
+} from "@steady/openapi";
 import { sessionExitCode } from "../exit-code.ts";
 
 /**

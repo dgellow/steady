@@ -13,13 +13,14 @@
  */
 
 import type {
+  HttpMethod,
   OperationObject,
   PathEntry,
   PathItemObject,
   PathsObject,
   SelectedResponse,
 } from "@steady/openapi";
-import { readPaths, selectResponse } from "@steady/openapi";
+import { HTTP_METHODS, readPaths, selectResponse } from "@steady/openapi";
 import type { Diagnostic, DiagnosticDisplay } from "./diagnostic.ts";
 import { getCode } from "./codes/registry.ts";
 import {
@@ -29,7 +30,6 @@ import {
   type PathSegment,
   splitPath,
 } from "./path-matcher.ts";
-import { HTTP_METHODS, type HttpMethod } from "./types.ts";
 
 // ── Types ───────────────────────────────────────────────────────────
 

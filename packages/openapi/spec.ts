@@ -27,7 +27,7 @@ import {
   type MediaTypeEssence,
 } from "@steady/media-type";
 import { resolvePartContentTypes } from "./multipart.ts";
-import { isReference } from "./openapi.ts";
+import { isHttpMethod, isReference } from "./openapi.ts";
 import { isIgnoredHeader } from "./ignored-headers.ts";
 import { type PathEntry, readPaths } from "./paths.ts";
 import { followReference } from "./references.ts";
@@ -109,19 +109,6 @@ function isOpenAPISpecLike(value: unknown): value is OpenAPIRaw {
 }
 
 // ── Implementation ─────────────────────────────────────────────────
-
-const HTTP_METHODS = [
-  "get",
-  "post",
-  "put",
-  "delete",
-  "patch",
-  "head",
-  "options",
-  "trace",
-  "query",
-] as const;
-type HttpMethod = (typeof HTTP_METHODS)[number];
 
 export class OpenAPISpec {
   private readonly spec: OpenAPIRaw;
@@ -353,9 +340,7 @@ export class OpenAPISpec {
     method: string,
   ): OperationObject | undefined {
     const lower = method.toLowerCase();
-    if (!isHttpMethod(lower)) return undefined;
-    const ops: Pick<PathItemObject, HttpMethod> = pathItem;
-    return ops[lower];
+    return isHttpMethod(lower) ? pathItem[lower] : undefined;
   }
 
   /**
@@ -427,7 +412,3 @@ export class OpenAPISpec {
 }
 
 // ── Utility functions ──────────────────────────────────────────────
-
-function isHttpMethod(method: string): method is HttpMethod {
-  return (HTTP_METHODS as readonly string[]).includes(method);
-}
