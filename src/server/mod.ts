@@ -13,12 +13,16 @@ import type { ServerConfig } from "../types.ts";
 import type { PipelineTimer } from "../timing.ts";
 import {
   HEADERS,
-  isValidArrayFormat,
   isValidFormArrayFormat,
   isValidFormObjectFormat,
-  isValidObjectFormat,
   VERSION,
 } from "../types.ts";
+import { encodeHeaderText } from "../http-header.ts";
+import {
+  describeProblem,
+  readOverrides,
+  type RequestOverrides,
+} from "./overrides.ts";
 import { indexDocument, isReference } from "@steady/openapi";
 import type { OpenAPIRaw } from "@steady/openapi";
 import { SchemaRegistry } from "@steady/json-schema";
@@ -143,7 +147,7 @@ export class MockServer {
       number
     >();
 
-    const handler = (req: Request) => this.handleRequest(req);
+    const handler = (req: Request) => this.respond(req);
 
     const onListen = (port: number) => {
       this._port = port;
@@ -223,7 +227,28 @@ export class MockServer {
     }
   }
 
-  private async handleRequest(req: Request): Promise<Response> {
+  /**
+   * Handle a request with its X-Steady-* overrides, read once here. A
+   * header whose value cannot be used is named on the response and in the
+   * log, whatever the response is.
+   */
+  private async respond(req: Request): Promise<Response> {
+    const { overrides, problems } = readOverrides(req.headers);
+    const response = await this.handleRequest(req, overrides);
+    if (problems.length === 0) return response;
+    const described = problems.map(describeProblem);
+    for (const problem of described) this.logger.warning(problem);
+    response.headers.set(
+      HEADERS.OVERRIDE_ERROR,
+      encodeHeaderText(described.join("; ")),
+    );
+    return response;
+  }
+
+  private async handleRequest(
+    req: Request,
+    overrides: RequestOverrides,
+  ): Promise<Response> {
     const startTime = performance.now();
     const url = new URL(req.url);
     const rawMethod = req.method.toLowerCase();
@@ -256,7 +281,7 @@ export class MockServer {
     const method = rawMethod;
 
     // Check if request should reject on SDK errors
-    const rejectOnSdkError = getRejectOnSdkError(req, this.config);
+    const rejectOnSdkError = getRejectOnSdkError(overrides, this.config);
 
     // Route matching (unified router handles query disambiguation + diagnostics)
     const routeResult = this.router.match({
@@ -334,23 +359,17 @@ export class MockServer {
       let formOptions: FormParserOptions | undefined;
 
       if (essence && isFormMediaType(essence)) {
-        // Merge form format: per-request header > config
-        const headerFormArrayFmt = req.headers.get(HEADERS.FORM_ARRAY_FORMAT);
-        const headerFormObjectFmt = req.headers.get(HEADERS.FORM_OBJECT_FORMAT);
-
-        const configFormArrayFmt = this.config.validator?.formArrayFormat ??
-          null;
-        const configFormObjectFmt = this.config.validator?.formObjectFormat ??
-          null;
-        const formArrayFormat = isValidFormArrayFormat(headerFormArrayFmt)
-          ? headerFormArrayFmt
-          : isValidFormArrayFormat(configFormArrayFmt)
-          ? configFormArrayFmt
+        // Form format: the request's override, else the server's. "auto"
+        // reads the spec's style and explode.
+        const requestedFormArray = overrides.formArrayFormat ??
+          this.config.validator?.formArrayFormat ?? null;
+        const requestedFormObject = overrides.formObjectFormat ??
+          this.config.validator?.formObjectFormat ?? null;
+        const formArrayFormat = isValidFormArrayFormat(requestedFormArray)
+          ? requestedFormArray
           : undefined;
-        const formObjectFormat = isValidFormObjectFormat(headerFormObjectFmt)
-          ? headerFormObjectFmt
-          : isValidFormObjectFormat(configFormObjectFmt)
-          ? configFormObjectFmt
+        const formObjectFormat = isValidFormObjectFormat(requestedFormObject)
+          ? requestedFormObject
           : undefined;
 
         // Resolve body schema for type coercion
@@ -399,6 +418,7 @@ export class MockServer {
         method,
         url.searchParams,
         req.headers,
+        overrides,
         body,
         pathParams,
         consumedQueryParams,
@@ -474,8 +494,14 @@ export class MockServer {
         return addDiagnosticHeaders(errorResponse, allDiagnostics);
       }
 
-      const generatorOptions = getEffectiveGeneratorOptions(req, this.config);
-      const streamingOptions = getEffectiveStreamingOptions(req, this.config);
+      const generatorOptions = getEffectiveGeneratorOptions(
+        overrides,
+        this.config,
+      );
+      const streamingOptions = getEffectiveStreamingOptions(
+        overrides,
+        this.config,
+      );
       streamingOptions.generatorOptions = generatorOptions;
 
       // When no member of `responses` describes a response, the operation
@@ -614,6 +640,7 @@ export class MockServer {
     method: string,
     queryParams: URLSearchParams,
     reqHeaders: Headers,
+    overrides: RequestOverrides,
     body: unknown,
     pathParams?: Record<string, string>,
     consumedQueryParams?: string[],
@@ -625,16 +652,11 @@ export class MockServer {
       headers[key] = value;
     });
 
-    // Merge query format: per-request header > config > "auto"
-    const headerArrayFmt = reqHeaders.get(HEADERS.QUERY_ARRAY_FORMAT);
-    const headerObjectFmt = reqHeaders.get(HEADERS.QUERY_OBJECT_FORMAT);
-
-    const queryArrayFormat = isValidArrayFormat(headerArrayFmt)
-      ? headerArrayFmt
-      : this.config.validator?.queryArrayFormat;
-    const queryObjectFormat = isValidObjectFormat(headerObjectFmt)
-      ? headerObjectFmt
-      : this.config.validator?.queryObjectFormat;
+    // Query format: the request's override, else the server's, else "auto"
+    const queryArrayFormat = overrides.queryArrayFormat ??
+      this.config.validator?.queryArrayFormat;
+    const queryObjectFormat = overrides.queryObjectFormat ??
+      this.config.validator?.queryObjectFormat;
 
     const request: AnalyzeRequest = {
       path,

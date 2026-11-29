@@ -244,13 +244,14 @@ curl -H "X-Steady-Query-Object-Format: dots" "http://localhost:3000/search?filte
 
 Informational headers returned by the server:
 
-| Header                    | Description                                           |
-| ------------------------- | ----------------------------------------------------- |
-| `X-Steady-Request-Valid`  | Whether the request passed SDK validation             |
-| `X-Steady-Error-Count`    | Number of diagnostic issues found                     |
-| `X-Steady-Matched-Path`   | The OpenAPI path pattern that matched                 |
-| `X-Steady-Example-Source` | How the response was generated: `generated` or `none` |
-| `X-Steady-Streaming`      | Set to `true` for streaming responses                 |
+| Header                    | Description                                                                                                                  |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `X-Steady-Request-Valid`  | Whether the request passed SDK validation                                                                                    |
+| `X-Steady-Error-Count`    | Number of diagnostic issues found                                                                                            |
+| `X-Steady-Matched-Path`   | The OpenAPI path pattern that matched                                                                                        |
+| `X-Steady-Example-Source` | How the response was generated: `generated` or `none`                                                                        |
+| `X-Steady-Streaming`      | Set to `true` for streaming responses                                                                                        |
+| `X-Steady-Override-Error` | The `X-Steady-*` request headers whose value could not be used, and why; the server's setting was used instead (also logged) |
 
 The first 10 diagnostics also add `X-Steady-Error-N-Code`,
 `X-Steady-Error-N-Path` and `X-Steady-Error-N-Message` (N from 1 to 10).

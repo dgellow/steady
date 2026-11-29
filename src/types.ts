@@ -69,6 +69,8 @@ export const HEADERS = {
   SERIALIZATION_ERROR: "X-Steady-Serialization-Error",
   /** Indicates the response is being streamed */
   STREAMING: "X-Steady-Streaming",
+  /** The X-Steady-* request headers whose value could not be used, and why */
+  OVERRIDE_ERROR: "X-Steady-Override-Error",
 } as const;
 
 /**
