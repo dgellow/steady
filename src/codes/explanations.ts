@@ -584,6 +584,37 @@ const EXPLANATIONS: Record<ECode, Explanation> = {
     seeAlso: ["E1015", "E1010"],
   },
 
+  E1026: {
+    description:
+      "The spec declares a header that OpenAPI says SHALL be ignored\n" +
+      "(3.0.3 and 3.1.0):\n" +
+      "  a header parameter named Accept, Content-Type or Authorization\n" +
+      "  a response header named Content-Type\n" +
+      "  an encoding header named Content-Type\n" +
+      "Names are compared without case, as HTTP compares them. Steady\n" +
+      "does not check such a declaration. One note per name, with the\n" +
+      "number of declarations and the first one.",
+    reasoning:
+      "This is a spec note. These headers are described elsewhere: Accept\n" +
+      "by the content of the responses, Content-Type of a request by\n" +
+      "requestBody.content, Authorization by security and\n" +
+      "securitySchemes, Content-Type of a response by its content, and\n" +
+      "Content-Type of a multipart part by the encoding's contentType.\n" +
+      "Checking the declaration as well would reject correct requests:\n" +
+      'a header parameter Content-Type with enum ["application/json"]\n' +
+      'refuses "application/json; charset=utf-8".',
+    example: "  parameters:\n" +
+      "    - name: Content-Type      # ignored\n" +
+      "      in: header\n" +
+      "      schema:\n" +
+      "        type: string\n" +
+      "        enum: [application/json]",
+    fix: "Remove the declaration. Describe the header where OpenAPI\n" +
+      "describes it: requestBody.content, responses.*.content, security,\n" +
+      "or the encoding's contentType.",
+    seeAlso: ["E1007"],
+  },
+
   // ── E2xxx: Routing ──────────────────────────────────────────────────
 
   E2001: {

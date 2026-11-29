@@ -13,7 +13,9 @@ import type {
   ShapeProblem,
 } from "@steady/openapi";
 import {
+  type HeaderDeclaration,
   indexDocument,
+  isIgnoredHeader,
   isInterimStatus,
   isNullBodyStatus,
   isRedirectStatus,
@@ -25,6 +27,7 @@ import {
 import {
   formatFragmentPointer,
   formatLink,
+  linkPath,
   type PointerPath,
 } from "@steady/json-pointer";
 import {
@@ -120,6 +123,7 @@ export function analyzeSpec(
     ...checkNonStandardUsage(walkResult.schemas, spec.openapi),
   );
   diagnostics.push(...checkKeywordsNotEvaluated(walkResult.schemas));
+  diagnostics.push(...checkIgnoredHeaders(walkResult.ignoredHeaders));
   timer?.stop("constraints");
 
   const fatal = diagnostics.some((d) => {
@@ -907,13 +911,49 @@ interface WalkResult {
   refs: RefInfo[];
   /** Every schema object, with its fragment-pointer location. */
   schemas: Array<{ schema: Record<string, unknown>; pointer: FragmentPointer }>;
+  /** Header declarations OpenAPI ignores, in document order. */
+  ignoredHeaders: IgnoredHeader[];
   docIndex: DocIndex;
+}
+
+interface IgnoredHeader {
+  declaration: HeaderDeclaration;
+  /** The name as the spec writes it. */
+  name: string;
+  pointer: FragmentPointer;
 }
 
 function walkSpec(spec: OpenAPIRaw): WalkResult {
   const refs: RefInfo[] = [];
   const schemas: WalkResult["schemas"] = [];
+  const ignoredHeaders: IgnoredHeader[] = [];
   const docIndex = indexDocument(spec, {
+    object(node, kind, at) {
+      if (kind === "Parameter") {
+        if (
+          node.in === "header" && typeof node.name === "string" &&
+          isIgnoredHeader("parameter", node.name)
+        ) {
+          ignoredHeaders.push({
+            declaration: "parameter",
+            name: node.name,
+            pointer: formatLink(at),
+          });
+        }
+        return;
+      }
+      if (kind !== "Response" && kind !== "Encoding") return;
+      const declaration = kind === "Response" ? "response" : "encoding";
+      if (!isObject(node.headers)) return;
+      for (const name of Object.keys(node.headers)) {
+        if (!isIgnoredHeader(declaration, name)) continue;
+        ignoredHeaders.push({
+          declaration,
+          name,
+          pointer: formatLink(linkPath(["headers", name], at)),
+        });
+      }
+    },
     reference(ref, to, at, holder) {
       refs.push({
         pointer: formatLink(at),
@@ -926,7 +966,75 @@ function walkSpec(spec: OpenAPIRaw): WalkResult {
       schemas.push({ schema, pointer: formatLink(at) });
     },
   });
-  return { refs, schemas, docIndex };
+  return { refs, schemas, ignoredHeaders, docIndex };
+}
+
+// ── E1026: Header declarations OpenAPI ignores ──────────────────────
+
+/** What describes a header whose declaration OpenAPI ignores. */
+function describedBy(declaration: HeaderDeclaration, name: string): string {
+  if (declaration === "response") return "the response's content";
+  if (declaration === "encoding") return "the encoding's contentType";
+  switch (name.toLowerCase()) {
+    case "accept":
+      return "the content of the responses, which requests negotiate against";
+    case "content-type":
+      return "requestBody.content";
+    default:
+      return "security and components.securitySchemes";
+  }
+}
+
+const IGNORED_HEADER_RULES: Readonly<Record<HeaderDeclaration, string>> = {
+  parameter:
+    "OpenAPI says a header parameter named Accept, Content-Type or Authorization SHALL be ignored",
+  response:
+    "OpenAPI says a response header named Content-Type SHALL be ignored",
+  encoding:
+    "OpenAPI says Content-Type SHALL be ignored among an encoding's headers",
+};
+
+const DECLARATION_NOUNS: Readonly<Record<HeaderDeclaration, string>> = {
+  parameter: "Header parameter",
+  response: "Response header",
+  encoding: "Encoding header",
+};
+
+/**
+ * One note per ignored name and kind of declaration, with the number of
+ * declarations and the first one: some specs declare Accept on every
+ * operation (loket.nl V2: 1318 declarations).
+ */
+function checkIgnoredHeaders(found: IgnoredHeader[]): Diagnostic[] {
+  const groups = new Map<string, { first: IgnoredHeader; count: number }>();
+  for (const header of found) {
+    const key = `${header.declaration}:${header.name.toLowerCase()}`;
+    const group = groups.get(key);
+    if (group) group.count++;
+    else groups.set(key, { first: header, count: 1 });
+  }
+  const diagnostics: Diagnostic[] = [];
+  for (const { first, count } of groups.values()) {
+    const { declaration, name } = first;
+    diagnostics.push(
+      specDiagnostic(
+        "E1026",
+        first.pointer,
+        `${DECLARATION_NOUNS[declaration]} ${
+          JSON.stringify(name)
+        } is declared in ${count} ${
+          count === 1 ? "place" : "places"
+        } and ignored: ${IGNORED_HEADER_RULES[declaration]}`,
+        {
+          suggestion: `${name} is described by ${
+            describedBy(declaration, name)
+          }. Steady does not check this declaration; remove it`,
+          actual: count,
+        },
+      ),
+    );
+  }
+  return diagnostics;
 }
 
 // ── E1007: Keywords alongside $ref (3.0.x only) ────────────────────

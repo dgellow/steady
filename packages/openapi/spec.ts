@@ -27,6 +27,7 @@ import {
 } from "@steady/media-type";
 import { resolvePartContentTypes } from "./multipart.ts";
 import { isReference } from "./openapi.ts";
+import { isIgnoredHeader } from "./ignored-headers.ts";
 import type {
   OpenAPIRaw,
   OperationObject,
@@ -150,8 +151,11 @@ export class OpenAPISpec {
    * Resolved parameters for an operation.
    *
    * Merges path-level and operation-level parameters. Operation-level
-   * overrides path-level when name+in match. Resolves $refs.
+   * overrides path-level when name+in match; a header's name matches
+   * without case, as HTTP field names do. Resolves $refs.
    * Path parameters have required=true (implicit per OpenAPI spec).
+   * Header parameters named Accept, Content-Type or Authorization are left
+   * out: OpenAPI says they SHALL be ignored (`isIgnoredHeader`).
    */
   getParameters(pathPattern: string, method: string): ResolvedParameter[] {
     const pathItem = this.spec.paths[pathPattern];
@@ -179,13 +183,14 @@ export class OpenAPISpec {
       { param: ParameterObject; pointer: FragmentPointer }
     >();
 
-    for (const entry of resolvedPathLevel) {
-      const key = `${entry.param.in}:${entry.param.name}`;
-      merged.set(key, entry);
-    }
-    for (const entry of resolvedOpLevel) {
-      const key = `${entry.param.in}:${entry.param.name}`;
-      merged.set(key, entry);
+    for (const entry of [...resolvedPathLevel, ...resolvedOpLevel]) {
+      const { param } = entry;
+      if (param.in === "header") {
+        if (isIgnoredHeader("parameter", param.name)) continue;
+        merged.set(`header:${param.name.toLowerCase()}`, entry);
+      } else {
+        merged.set(`${param.in}:${param.name}`, entry);
+      }
     }
 
     // Map to ResolvedParameter (resolving schema $refs via registry)

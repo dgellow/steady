@@ -34,6 +34,8 @@ export interface Session {
   startupCodes: string[];
   /** Messages of those diagnostics, in the same order. */
   startupMessages: string[];
+  /** Spec pointers of those diagnostics, in the same order. */
+  startupPointers: string[];
   postJson(path: string, body: unknown): Promise<Outcome>;
   /** Any request; the whole answer. */
   send(method: string, path: string, init?: RequestInit): Promise<Reply>;
@@ -109,6 +111,7 @@ export async function withSteady<T>(
     return await use({
       startupCodes: analysis.diagnostics.map((d) => d.code),
       startupMessages: analysis.diagnostics.map((d) => d.message),
+      startupPointers: analysis.diagnostics.map((d) => d.specPointer),
       postJson,
       send,
     });

@@ -24,6 +24,7 @@ export {
 } from "./document-walk.ts";
 export { indexDocument } from "./document-index.ts";
 export { type ReferenceResolution, resolveReference } from "./references.ts";
+export { type HeaderDeclaration, isIgnoredHeader } from "./ignored-headers.ts";
 export {
   isInterimStatus,
   isNullBodyStatus,
