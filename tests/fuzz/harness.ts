@@ -23,10 +23,20 @@ export interface Outcome {
   findings: Finding[];
 }
 
+export interface Reply {
+  status: number;
+  headers: Headers;
+  body: string;
+}
+
 export interface Session {
   /** Codes of the diagnostics reported when the spec was loaded. */
   startupCodes: string[];
+  /** Messages of those diagnostics, in the same order. */
+  startupMessages: string[];
   postJson(path: string, body: unknown): Promise<Outcome>;
+  /** Any request; the whole answer. */
+  send(method: string, path: string, init?: RequestInit): Promise<Reply>;
 }
 
 /** Header text is percent-encoded where it is not visible ASCII. */
@@ -79,10 +89,28 @@ export async function withSteady<T>(
     };
   };
 
+  const send = async (
+    method: string,
+    path: string,
+    init: RequestInit = {},
+  ): Promise<Reply> => {
+    const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+      ...init,
+      method,
+    });
+    return {
+      status: response.status,
+      headers: response.headers,
+      body: await response.text(),
+    };
+  };
+
   try {
     return await use({
       startupCodes: analysis.diagnostics.map((d) => d.code),
+      startupMessages: analysis.diagnostics.map((d) => d.message),
       postJson,
+      send,
     });
   } finally {
     await server.stop();

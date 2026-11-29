@@ -16,7 +16,9 @@ import type {
   OperationObject,
   PathItemObject,
   PathsObject,
+  SelectedResponse,
 } from "@steady/openapi";
+import { selectResponse } from "@steady/openapi";
 import type { Diagnostic, DiagnosticDisplay } from "./diagnostic.ts";
 import { getCode } from "./codes/registry.ts";
 import {
@@ -26,7 +28,7 @@ import {
   type PathSegment,
   splitPath,
 } from "./path-matcher.ts";
-import { HTTP_METHODS, type HttpMethod, isHttpMethod } from "./types.ts";
+import { HTTP_METHODS, type HttpMethod } from "./types.ts";
 
 // ── Types ───────────────────────────────────────────────────────────
 
@@ -46,7 +48,8 @@ export interface RouteMatch {
   pathParams: Record<string, string>;
   operation: OperationObject;
   pathItem: PathItemObject;
-  statusCode: string;
+  /** The response the mock answers with (`selectResponse`). */
+  response: SelectedResponse;
   /** Query keys consumed during route disambiguation (e.g., ["desc"] for /templates?desc=cached_upload). */
   consumedQueryParams?: string[];
 }
@@ -76,10 +79,18 @@ export type RouteResult =
   | PathNotFound
   | MethodNotAllowed;
 
+/** An operation of a path item, with the response it is answered with. */
+interface CompiledOperation {
+  operation: OperationObject;
+  response: SelectedResponse;
+}
+
 /** Pre-compiled path pattern with associated path item. */
 interface CompiledPath {
   pattern: string;
   pathItem: PathItemObject;
+  /** The operations of the path item, by method. */
+  operations: ReadonlyMap<string, CompiledOperation>;
   segments: PathSegment[];
   segmentCount: number;
   requiredQuery?: Record<string, string>;
@@ -201,10 +212,12 @@ export class Router {
         )
         : undefined;
 
+      const operations = compileOperations(pathItem);
       if (!basePath.includes("{")) {
         const entry: CompiledPath = {
           pattern,
           pathItem,
+          operations,
           segments: [],
           segmentCount: 0,
           requiredQuery,
@@ -219,6 +232,7 @@ export class Router {
           ...compiled,
           pattern,
           pathItem,
+          operations,
           requiredQuery,
           rank: 0,
         });
@@ -288,15 +302,15 @@ export class Router {
     if (exactMatches) {
       for (const entry of exactMatches) {
         if (matchesQueryRequirements(query, entry.requiredQuery)) {
-          const operation = getOperation(entry.pathItem, method);
-          if (operation) {
+          const compiled = entry.operations.get(method);
+          if (compiled) {
             return {
               matched: true,
               pathPattern: entry.pattern,
               pathParams: {},
-              operation,
+              operation: compiled.operation,
               pathItem: entry.pathItem,
-              statusCode: selectStatusCode(operation),
+              response: compiled.response,
               consumedQueryParams: entry.requiredQuery
                 ? Object.keys(entry.requiredQuery)
                 : undefined,
@@ -317,15 +331,15 @@ export class Router {
     ) {
       const params = matchPathSegments(requestSegments, compiled);
       if (params && matchesQueryRequirements(query, compiled.requiredQuery)) {
-        const operation = getOperation(compiled.pathItem, method);
+        const operation = compiled.operations.get(method);
         if (operation) {
           return {
             matched: true,
             pathPattern: compiled.pattern,
             pathParams: params,
-            operation,
+            operation: operation.operation,
             pathItem: compiled.pathItem,
-            statusCode: selectStatusCode(operation),
+            response: operation.response,
             consumedQueryParams: compiled.requiredQuery
               ? Object.keys(compiled.requiredQuery)
               : undefined,
@@ -372,24 +386,6 @@ export class Router {
 // ── Utilities (exported for use by lifecycle.ts, etc.) ───────────────
 
 /**
- * Select the best status code to return (prefer 200, then first available).
- *
- * OpenAPI allows "default" and "1XX", "2XX", etc. as response keys.
- * We only select numeric status codes; fallback to 200 if none found.
- */
-export function selectStatusCode(operation: OperationObject): string {
-  const responses = operation.responses ?? {};
-  if (responses["200"]) return "200";
-  if (responses["201"]) return "201";
-  if (responses["204"]) return "204";
-
-  const numericCode = Object.keys(responses).find(
-    (code) => /^\d{3}$/.test(code),
-  );
-  return numericCode || "200";
-}
-
-/**
  * Get available HTTP methods for a path item.
  */
 export function getMethodsForPath(pathItem: PathItemObject): HttpMethod[] {
@@ -413,16 +409,22 @@ function matchesQueryRequirements(
 }
 
 /**
- * Get the operation for a method from a PathItemObject.
- * Type-safe without `as` casts. Uses Pick to narrow.
+ * The operations of a path item by method, each with the response it is
+ * answered with. Computed once, when the router is built.
  */
-function getOperation(
+function compileOperations(
   pathItem: PathItemObject,
-  method: string,
-): OperationObject | undefined {
-  if (!isHttpMethod(method)) return undefined;
-  const ops: Pick<PathItemObject, HttpMethod> = pathItem;
-  return ops[method];
+): Map<string, CompiledOperation> {
+  const operations = new Map<string, CompiledOperation>();
+  for (const method of HTTP_METHODS) {
+    const operation = pathItem[method];
+    if (operation === undefined) continue;
+    operations.set(method, {
+      operation,
+      response: selectResponse(operation.responses),
+    });
+  }
+  return operations;
 }
 
 // ── Diagnostic creation ─────────────────────────────────────────────

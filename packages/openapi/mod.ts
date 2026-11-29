@@ -24,6 +24,16 @@ export {
 } from "./document-walk.ts";
 export { indexDocument } from "./document-index.ts";
 export { type ReferenceResolution, resolveReference } from "./references.ts";
+export {
+  isInterimStatus,
+  isNullBodyStatus,
+  isRedirectStatus,
+  parseResponseKey,
+  type ResponseKey,
+  type SelectedResponse,
+  selectResponse,
+  type StatusClass,
+} from "./responses.ts";
 import _metaschema from "./schemas/openapi-3.1.json" with { type: "json" };
 
 /**

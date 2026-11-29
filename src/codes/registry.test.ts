@@ -16,7 +16,7 @@ const EXPECTED: Record<string, string[]> = {
   // Startup: the spec cannot be loaded.
   "spec-issue/error/fatal": ["E1001", "E1002", "E1004", "E1006"],
   // Startup: the spec is served, something in it is wrong.
-  "spec-issue/error": ["E1012", "E1019", "E1022", "E1023"],
+  "spec-issue/error": ["E1012", "E1019", "E1022", "E1023", "E1025"],
   "spec-issue/warning": [
     "E1003",
     "E1005",

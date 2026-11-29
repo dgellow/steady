@@ -30,7 +30,6 @@ class StubSpec implements Spec {
   readonly paths: PathsObject;
   parameters: ResolvedParameter[] = [];
   bodySchema: BodySchemaInfo | null = null;
-  responses = true;
   schemas = new Map<string, Schema>();
   acceptedContentTypes: string[] | null = null;
 
@@ -51,13 +50,6 @@ class StubSpec implements Spec {
     _contentType: string,
   ): BodySchemaInfo | null {
     return this.bodySchema;
-  }
-
-  hasResponses(
-    _pathPattern: string,
-    _method: string,
-  ): boolean {
-    return this.responses;
   }
 
   getAcceptedContentTypes(
@@ -136,8 +128,7 @@ Deno.test("DiagnosticEngine", async (t) => {
   // ── Spec issues ─────────────────────────────────────────────────
 
   await t.step("no responses → E1010", () => {
-    const spec = new StubSpec({ "/users": { get: OP } });
-    spec.responses = false;
+    const spec = new StubSpec({ "/users": { get: { responses: {} } } });
     const engine = createEngine(spec);
 
     const result = engine.analyze({ path: "/users", method: "get" });

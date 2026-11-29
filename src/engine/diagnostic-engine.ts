@@ -8,7 +8,7 @@
  *
  * Flow:
  *   1. Route matching → E2001/E2002 if no match
- *   2. Runtime spec issues → E1010 if no responses
+ *   2. Runtime spec issues → E1010 if no member of responses describes one
  *   3. Parameter presence → E3002/E3004/E3007 for missing required params
  *   4. Content-Type validation → E3006 if wrong Content-Type
  *   5. Body validation → SchemaValidator + interpret()
@@ -61,12 +61,6 @@ export interface Spec {
     method: string,
     contentType: string,
   ): BodySchemaInfo | null;
-
-  /**
-   * Whether the operation has response definitions.
-   * Returns false when responses is empty/missing (E1010).
-   */
-  hasResponses(pathPattern: string, method: string): boolean;
 
   /**
    * Accepted content types for a request body.
@@ -183,8 +177,9 @@ export class DiagnosticEngine {
     const method = request.method.toLowerCase();
     const diagnostics: Diagnostic[] = [];
 
-    // 2. Runtime spec issues
-    if (!this.spec.hasResponses(pathPattern, method)) {
+    // 2. Runtime spec issues: no member of the Responses Object describes
+    // a response (E1010)
+    if (route.response.key === null) {
       diagnostics.push(
         createMissingResponsesDiagnostic(pathPattern, method),
       );
@@ -650,7 +645,7 @@ function createMissingResponsesDiagnostic(
     attribution: {
       confidence: 1.0,
       reasoning: [
-        `Operation ${method.toUpperCase()} ${pathPattern} has no responses object in the spec`,
+        `No member of the responses of ${method.toUpperCase()} ${pathPattern} is a status code, a range or default`,
         "Cannot generate a mock response without response definitions",
       ],
     },
