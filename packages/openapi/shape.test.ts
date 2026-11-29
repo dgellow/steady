@@ -247,3 +247,33 @@ Deno.test("normalizeSpecShape: a parameter that only referred to a removed compo
     },
   });
 });
+
+Deno.test("normalizeSpecShape: a $ref key inside an example is data, even when it names a removed value", () => {
+  const example = { $ref: "#/components/schemas/Gone", note: "data" };
+  const spec: Record<string, unknown> = {
+    paths: {
+      "/a": {
+        get: {
+          responses: {
+            "200": {
+              description: "ok",
+              content: {
+                "application/json": {
+                  example,
+                  examples: {
+                    e: { value: { $ref: "#/components/schemas/Gone" } },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    components: { schemas: { Gone: 5 } },
+  };
+  assertEquals(normalize(spec), [
+    "#/components/schemas/Gone: expected a schema (an object or a boolean), found number",
+  ]);
+  assertEquals(example, { $ref: "#/components/schemas/Gone", note: "data" });
+});
