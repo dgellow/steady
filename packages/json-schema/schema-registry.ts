@@ -15,7 +15,6 @@ import {
   formatFragmentPointer,
   formatLink,
   type FragmentPointer,
-  getOwn,
   isPlainObject,
   resolve as resolvePointer,
   ROOT,
@@ -23,13 +22,10 @@ import {
 import { walkSchema } from "./schema-walk.ts";
 import { DOCUMENT_BASE, SchemaResources } from "./schema-resources.ts";
 import { resolveReferenceIn } from "./references.ts";
-import {
-  effectiveProperties,
-  effectiveRequired,
-  effectiveType,
-} from "./schema-utils.ts";
+import { effectiveType } from "./schema-utils.ts";
+import { jsonEqual } from "./json-equal.ts";
 import { isSchema } from "./types.ts";
-import type { GenerateOptions, Schema } from "./types.ts";
+import type { GenerateOptions, Schema, SchemaType } from "./types.ts";
 
 /** Index built from a single walk of the spec. All consumers share this. */
 export interface DocIndex {
@@ -338,138 +334,248 @@ export class RegistryResponseGenerator {
   }
 
   /**
-   * Recursive engine. `base` is the base URI the schema's `$ref`s resolve
-   * against; it changes at an `$id` and at a `$ref`.
+   * Generate a value of one schema. `base` is the base URI its `$ref`s
+   * resolve against; it changes at an `$id` and at a `$ref`.
    */
   private generateValue(schema: Schema | boolean, base: string): unknown {
-    // Handle boolean schemas
-    if (typeof schema === "boolean") {
-      return schema ? {} : null;
-    }
-    if (typeof schema.$id === "string") {
-      base = this.registry.baseInside(schema.$id, base);
-    }
+    return this.generateParts([{ schema, base }]);
+  }
 
-    // Handle $ref - use registry to resolve
-    if (schema.$ref) {
-      const ref = schema.$ref;
+  /**
+   * Generate a value that every one of `parts` accepts, such as the
+   * schemas one property has in the members of an allOf. Null when no
+   * value can be generated (`expand`).
+   */
+  private generateParts(parts: readonly Part[]): unknown {
+    const value = this.tryParts(parts);
+    return value === UNSATISFIABLE ? null : value;
+  }
 
-      // Check for cycles. When we cannot descend further, `null` is
-      // the only universally schema-valid value; a synthetic
-      // `$comment` object matches no schema and pollutes SDK
-      // responses.
-      //
-      // A reference whose target is another reference is followed in
-      // this loop, not by recursion: the length of such a chain is up to
-      // the spec.
-      //
-      // A target is known by where it is: the same $ref text names
-      // different schemas under different base URIs.
-      const hops: FragmentPointer[] = [];
-      let target: Schema | boolean = schema;
-      let targetBase = base;
-      let next: string | undefined = ref;
-      let dead = false;
-      while (next !== undefined) {
-        // Resolve via registry. A reference that does not resolve here
-        // survived to generation time without being caught at startup
-        // (E1004), which indicates a loader bug rather than a spec
-        // author error. Return `null` for the same reason as cycles;
-        // the synthetic `$comment` was worse than silence.
-        //
-        // FIXME: the generator has no logger injected. When a logger
-        // is threaded through, emit a warning here naming the bad ref
-        // so the loader bug surfaces instead of being silently swallowed.
-        const resolved = this.registry.resolveRef(next, targetBase);
-        if (!resolved || this.visited.has(resolved.pointer)) {
-          dead = true;
-          break;
+  /** As `generateParts`, but says when no value can be generated. */
+  private tryParts(parts: readonly Part[]): unknown {
+    const expanded = this.expand(parts);
+    try {
+      return expanded.unsatisfiable
+        ? UNSATISFIABLE
+        : this.generateExpanded(expanded);
+    } finally {
+      for (const pointer of expanded.entered) this.visited.delete(pointer);
+    }
+  }
+
+  /**
+   * The schemas that apply to a value of `parts`: each part, the target
+   * of its `$ref`, the members of its `allOf`, and one alternative of its
+   * `oneOf` and of its `anyOf` (`chooseAlternative`), each with the base
+   * URI its references resolve against. These keywords apply beside the
+   * other keywords of their schema (JSON Schema 2020-12 Core, section
+   * 10.2), as the validator applies them, so no keyword of a schema is
+   * dropped because it has one of them.
+   *
+   * A reference followed stays in `visited` while the value is generated,
+   * so one back to a schema being generated is a cycle. A cycle, a
+   * reference that does not resolve and `false` make the value
+   * unsatisfiable. A reference already followed for this value is not
+   * followed again: applying a schema twice changes nothing.
+   */
+  private expand(parts: readonly Part[]): Expanded {
+    const atoms: Atom[] = [];
+    const entered: FragmentPointer[] = [];
+    const followed = new Set<FragmentPointer>();
+    const wrapped = new Map<Schema, Schema | boolean>();
+    const choices: Atom[] = [];
+    let unsatisfiable = false;
+
+    // Depth first, in the order the schemas are written; a schema after
+    // what it applies (its $ref target, its allOf members), as a base
+    // comes before what extends it.
+    const pending: Step[] = [...parts].reverse().map((part) => ({ part }));
+    const drain = () => {
+      for (let step = pending.pop(); step !== undefined; step = pending.pop()) {
+        if ("atom" in step) {
+          atoms.push(step.atom);
+          continue;
         }
-
-        this.visited.add(resolved.pointer);
-        hops.push(resolved.pointer);
-        target = resolved.raw;
-        targetBase = resolved.base;
-        next = typeof target === "boolean" ? undefined : target.$ref;
+        const { part } = step;
+        const { schema } = part;
+        if (typeof schema === "boolean") {
+          if (!schema) unsatisfiable = true;
+          continue;
+        }
+        const base = typeof schema.$id === "string"
+          ? this.registry.baseInside(schema.$id, part.base)
+          : part.base;
+        pending.push({ atom: { schema, base } });
+        const next: Part[] = [];
+        if (typeof schema.$ref === "string") {
+          const target = this.registry.resolveRef(schema.$ref, base);
+          // Unresolved: survived startup without E1004, a loader bug.
+          // Visited, and not for this value: a cycle.
+          //
+          // FIXME: the generator has no logger injected. When a logger
+          // is threaded through, emit a warning for an unresolved
+          // reference naming it, so the loader bug surfaces instead of
+          // being silently swallowed.
+          if (
+            target === undefined ||
+            (!followed.has(target.pointer) && this.visited.has(target.pointer))
+          ) {
+            unsatisfiable = true;
+            continue;
+          }
+          if (!followed.has(target.pointer)) {
+            followed.add(target.pointer);
+            this.visited.add(target.pointer);
+            entered.push(target.pointer);
+            next.push({ schema: target.raw, base: target.base });
+          }
+          if (wraps(schema) === "$ref") wrapped.set(schema, target.raw);
+        }
+        if (schema.allOf) {
+          for (const member of schema.allOf) {
+            next.push({ schema: member, base });
+          }
+          const [only] = schema.allOf;
+          if (only !== undefined && wraps(schema) === "allOf") {
+            wrapped.set(schema, only);
+          }
+        }
+        if (schema.oneOf?.length || schema.anyOf?.length) {
+          choices.push({ schema, base });
+        }
+        pending.push(...next.reverse().map((part) => ({ part })));
       }
+    };
 
-      try {
-        return dead ? null : this.generateValue(target, targetBase);
-      } finally {
-        for (const hop of hops) this.visited.delete(hop);
+    drain();
+    // An alternative is chosen once the schemas beside it are known, so
+    // that it can be one they allow.
+    for (
+      let atom = choices.shift();
+      atom !== undefined;
+      atom = choices.shift()
+    ) {
+      for (const keyword of ["oneOf", "anyOf"] as const) {
+        const options = atom.schema[keyword];
+        if (!options?.length) continue;
+        const chosen = this.chooseAlternative(
+          options,
+          atoms,
+          atom.base,
+          keyword,
+        );
+        if (wraps(atom.schema) === keyword) wrapped.set(atom.schema, chosen);
+        pending.push({ part: { schema: chosen, base: atom.base } });
+        drain();
       }
     }
 
-    // Priority 1: Use explicit example (skip if type doesn't match schema)
-    if (schema.example !== undefined && this.options.useExamples !== false) {
-      if (this.exampleMatchesType(schema.example, schema)) {
+    return {
+      atoms,
+      heads: parts.map((part) => headOf(part.schema, wrapped)),
+      unsatisfiable,
+      entered,
+    };
+  }
+
+  /**
+   * The alternative of a oneOf or anyOf to generate: the first whose type
+   * the schemas already applying allow. For anyOf, one that is not only
+   * `null` comes first.
+   */
+  private chooseAlternative(
+    options: readonly (Schema | boolean)[],
+    atoms: readonly Atom[],
+    base: string,
+    keyword: "oneOf" | "anyOf",
+  ): Schema | boolean {
+    const allowed = declaredTypes(atoms);
+    const typed = options.map((option) => ({
+      option,
+      type: this.alternativeType(option, base),
+    }));
+    const fits = typed.filter(({ type }) =>
+      type === null || allowed === undefined || allows(allowed, type)
+    );
+    const preferred = keyword === "anyOf"
+      ? fits.filter(({ type }) => type !== "null")
+      : fits;
+    const [first] = preferred.length > 0 ? preferred : fits;
+    return first?.option ?? options[0] ?? true;
+  }
+
+  /** The type of an alternative, through its `$ref`s. */
+  private alternativeType(option: Schema | boolean, base: string) {
+    let schema = option;
+    let at = base;
+    for (let hops = 0; hops < 64; hops++) {
+      if (typeof schema === "boolean" || typeof schema.$ref !== "string") break;
+      const target = this.registry.resolveRef(schema.$ref, at);
+      if (target === undefined) return null;
+      schema = target.raw;
+      at = target.base;
+    }
+    return effectiveType(schema);
+  }
+
+  /**
+   * The example, the first of the examples, or the default of a schema,
+   * when its type is the schema's; UNSATISFIABLE when it gives none.
+   */
+  private givenValue(schema: Schema): unknown {
+    if (this.options.useExamples !== false) {
+      if (
+        schema.example !== undefined &&
+        this.exampleMatchesType(schema.example, schema)
+      ) {
         return schema.example;
       }
-    }
-
-    // Priority 2: Use first example from examples array (skip if type doesn't match)
-    if (schema.examples?.length && this.options.useExamples !== false) {
-      const first = schema.examples[0];
-      if (this.exampleMatchesType(first, schema)) {
+      const [first] = schema.examples ?? [];
+      if (
+        schema.examples?.length && this.exampleMatchesType(first, schema)
+      ) {
         return first;
       }
     }
-
-    // Priority 3: Use default
-    if (schema.default !== undefined) {
+    if (
+      schema.default !== undefined &&
+      this.exampleMatchesType(schema.default, schema)
+    ) {
       return schema.default;
     }
+    return UNSATISFIABLE;
+  }
 
-    // Priority 4: const
-    if (schema.const !== undefined) {
-      return schema.const;
+  /** A value of the schemas `expand` found to apply. */
+  private generateExpanded({ atoms, heads }: Expanded): unknown {
+    // The example, the first of the examples or the default of the schema
+    // that stands for the whole value, when its type is the schema's.
+    // Those of a schema that applies beside others (an allOf member)
+    // describe part of the value only. Where several schemas apply to the
+    // value, a string, number or boolean one of them gives is the value
+    // when all of them allow it; of the members of an allOf, a later one
+    // first: it is the more specific in the specs seen.
+    const [head] = heads;
+    if (heads.length === 1 && head !== undefined) {
+      const given = this.givenValue(head);
+      if (given !== UNSATISFIABLE) return given;
+    }
+    if (heads.length > 1) {
+      for (const each of [...heads].reverse()) {
+        if (each === undefined) continue;
+        const given = this.givenValue(each);
+        if (given !== UNSATISFIABLE && allAllow(given, atoms)) return given;
+      }
     }
 
-    // Priority 5: enum
-    if (schema.enum?.length) {
-      return this.pick(schema.enum);
+    for (const { schema } of atoms) {
+      if (schema.const !== undefined) return schema.const;
     }
 
-    // Priority 6: Handle composition keywords (anyOf, oneOf, allOf).
-    //
-    // FIXME: these early-returns silently abandon any sibling
-    // `properties` / `required` declared at the same level as the
-    // composition keyword. A schema like
-    //   { properties: { a }, required: ["a"], oneOf: [...] }
-    // will generate only the oneOf variant and drop `a`. This is a
-    // separate latent bug from the phantom-required fix; it has not
-    // been triggered by any test yet, but it is the same class of
-    // "the generator ignores declared structure". The fix is to
-    // merge outer properties/required into the picked variant before
-    // recursing, which is blocked on unifying this with
-    // `mergeAllOfInto` (see FIXME above that method).
-    if (schema.anyOf?.length) {
-      // Pick first non-null option, or null if only null available
-      const nonNullOptions = schema.anyOf.filter(
-        (s) => typeof s !== "boolean" && s.type !== "null",
-      );
-      const first = nonNullOptions[0] ?? schema.anyOf[0];
-      if (first === undefined) return {};
-      return this.generateValue(first, base);
-    }
+    const values = enumValues(atoms);
+    if (values !== undefined) return this.pick(values);
 
-    if (schema.oneOf?.length) {
-      const first = schema.oneOf[0];
-      if (first === undefined) return {};
-      return this.generateValue(first, base);
-    }
-
-    if (schema.allOf?.length) {
-      // Merge all subschemas into one combined schema, then generate from it
-      const merged: Schema = {};
-      this.mergeAllOfInto(merged, schema.allOf, 0, base);
-      // Generate from merged schema (remove allOf to avoid infinite recursion)
-      const { allOf: _, ...mergedWithoutAllOf } = merged;
-      return this.generateValue(mergedWithoutAllOf, base);
-    }
-
-    // Priority 7: Generate based on type
-    const type = effectiveType(schema);
+    const type = combinedType(atoms);
 
     switch (type) {
       case "null":
@@ -477,97 +583,21 @@ export class RegistryResponseGenerator {
       case "boolean":
         return this.random() > 0.5;
       case "integer":
-        return this.generateInteger(schema);
+        return this.generateInteger(scalarSchema(atoms));
       case "number":
-        return this.generateNumber(schema);
+        return this.generateNumber(scalarSchema(atoms));
       case "string":
-        return this.generateString(schema);
+        return this.generateString(scalarSchema(atoms));
       case "array":
-        return this.generateArray(schema, base);
+        return this.generateArray(atoms);
       case "object":
-        return this.generateObject(schema, base);
+        return this.generateObject(atoms);
       default:
-        // Infer from structure
-        if (schema.properties || schema.additionalProperties) {
-          return this.generateObject(schema, base);
-        }
-        if (schema.items || schema.prefixItems) {
-          return this.generateArray(schema, base);
-        }
         // When neither structural hint nor type is available, the
         // schema is effectively "anything". `null` is the safest
         // universally schema-valid value; an empty object would be
         // fabrication.
         return null;
-    }
-  }
-
-  /**
-   * Recursively flatten allOf members into `merged`, resolving $refs.
-   *
-   * FIXME: this is a parallel composition pipeline. Every other consumer
-   * in the codebase uses `effectiveProperties` / `effectiveRequired` /
-   * `effectiveType` from `schema-utils.ts`. The generator still uses this
-   * custom merge because `effective*` do not resolve `$ref`s. Callers
-   * must pre-resolve. Eight prior `fix:` commits to this region
-   * (a24a21a, c3989a3, 71cd8d9, c3029dd, de04f68, cc7bf19, 4e4cdbf,
-   * bdda84d) confirm the drift. The fix is to teach `effective*` to take
-   * an optional registry for ref resolution, then delete this method
-   * and the `allOf` branch in `generateValue` that calls it. Do this
-   * as its own PR; the blast radius is every allOf test in this file
-   * plus the fuzz callers.
-   */
-  private mergeAllOfInto(
-    merged: Schema,
-    members: ReadonlyArray<Schema | boolean>,
-    depth: number,
-    base: string,
-  ): void {
-    if (depth > 10) return; // guard against pathological specs
-
-    for (const subSchema of members) {
-      if (typeof subSchema === "boolean") continue;
-
-      // Resolve $ref to get the actual schema
-      let resolved: Schema = subSchema;
-      if (subSchema.$ref) {
-        // The merged schema is generated with the allOf's base, so a
-        // relative $ref inside a member that sits in another resource is
-        // read against the allOf's base. No corpus spec has an $id.
-        const refResult = this.registry.resolveRef(subSchema.$ref, base);
-        if (refResult && typeof refResult.raw !== "boolean") {
-          resolved = refResult.raw;
-        }
-      }
-
-      // Destructure fields that need special handling.
-      // - allOf/properties/required: merged with union semantics
-      // - example/examples: member-scoped, not whole-schema-scoped;
-      //   copying them would let a partial example from one member
-      //   shadow properties contributed by other members
-      const {
-        allOf,
-        properties,
-        required,
-        example: _example,
-        examples: _examples,
-        ...rest
-      } = resolved;
-      Object.assign(merged, rest);
-
-      if (allOf) {
-        this.mergeAllOfInto(merged, allOf, depth + 1, base);
-      }
-      if (properties) {
-        merged.properties = merged.properties
-          ? { ...merged.properties, ...properties }
-          : { ...properties };
-      }
-      if (required) {
-        merged.required = merged.required
-          ? [...new Set([...merged.required, ...required])]
-          : [...required];
-      }
     }
   }
 
@@ -732,96 +762,116 @@ export class RegistryResponseGenerator {
     }
   }
 
-  private generateArray(schema: Schema, base: string): unknown[] {
+  private generateArray(atoms: readonly Atom[]): unknown[] {
+    const minItems = maxOf(atoms.map(({ schema }) => schema.minItems));
+    const maxItems = minOf(atoms.map(({ schema }) => schema.maxItems));
+
     // The generator options give the size; the schema's bounds limit it.
     // Where they exclude every size the options allow, the schema wins.
     let length = this.sizeWithin(
       [this.arrayMin, this.arrayMax],
-      schema.minItems,
-      schema.maxItems,
+      minItems,
+      maxItems,
     );
 
-    // The items after prefixItems are those of `items`, else of
-    // `unevaluatedItems`. When neither says, the array is not made longer
-    // than prefixItems and minItems require: an item would say nothing.
-    const prefix = schema.prefixItems ?? [];
-    const declared = schema.items !== undefined && !Array.isArray(schema.items)
-      ? schema.items
-      : schema.unevaluatedItems;
-    if (declared === false) length = Math.min(length, prefix.length);
-    if (declared === undefined) {
-      length = Math.min(length, Math.max(prefix.length, schema.minItems ?? 0));
+    // The items after a schema's prefixItems are those of its `items`,
+    // else of its `unevaluatedItems`. `false` there ends the array after
+    // the prefix. When no schema says, the array is not made longer than
+    // prefixItems and minItems require: an item would say nothing.
+    const prefixLength = Math.max(
+      0,
+      ...atoms.map(({ schema }) => schema.prefixItems?.length ?? 0),
+    );
+    let declared = false;
+    for (const { schema } of atoms) {
+      const rest = restItems(schema);
+      if (rest === undefined) continue;
+      declared = true;
+      if (rest === false) {
+        length = Math.min(length, schema.prefixItems?.length ?? 0);
+      }
     }
-    const rest: Schema | boolean = declared ?? {};
+    if (!declared) {
+      length = Math.min(length, Math.max(prefixLength, minItems ?? 0));
+    }
+    const closed = atoms.some(({ schema }) => restItems(schema) === false);
 
     // contains: the first minContains items after the prefix match it,
-    // generated from it and the schema of their position together. The
+    // generated from it and the schemas of their position together. The
     // other items may match too, so maxContains is not guaranteed.
-    const contains = schema.contains;
-    const matching = contains === undefined ? 0 : schema.minContains ?? 1;
-    if (matching > 0 && declared !== false) {
-      length = Math.max(length, prefix.length + matching);
-      if (schema.maxItems !== undefined) {
-        length = Math.min(length, schema.maxItems);
-      }
+    const contains: Part[] = [];
+    let matching = 0;
+    for (const { schema, base } of atoms) {
+      if (schema.contains === undefined) continue;
+      contains.push({ schema: schema.contains, base });
+      matching = Math.max(matching, schema.minContains ?? 1);
+    }
+    if (matching > 0 && !closed) {
+      length = Math.max(length, prefixLength + matching);
+      if (maxItems !== undefined) length = Math.min(length, maxItems);
     }
 
     const array: unknown[] = [];
     for (let i = 0; i < length; i++) {
-      const item = i < prefix.length ? prefix[i] : rest;
-      if (item === undefined) continue;
-      const matches = contains !== undefined && i >= prefix.length &&
-        i < prefix.length + matching;
-      array.push(
-        matches
-          ? this.generateMatching(item, contains, base)
-          : this.generateValue(item, base),
-      );
+      const parts = atoms.flatMap(({ schema, base }) => {
+        const prefix = schema.prefixItems ?? [];
+        const item = i < prefix.length ? prefix[i] : restItems(schema);
+        return item === undefined ? [] : [{ schema: item, base }];
+      });
+      const matches = i >= prefixLength && i < prefixLength + matching;
+      const item = this.tryParts(matches ? [...parts, ...contains] : parts);
+      if (item === UNSATISFIABLE) {
+        // An item that cannot be generated (it refers back to a schema
+        // being generated): the array ends here when it may.
+        if (array.length >= (minItems ?? 0)) break;
+        array.push(null);
+        continue;
+      }
+      array.push(item);
     }
     return array;
   }
 
-  /**
-   * A value of `schema` that also matches `contains`: the two merged as
-   * the members of an allOf are, `contains` last, so where they disagree
-   * the value matches `contains`.
-   */
-  private generateMatching(
-    schema: Schema | boolean,
-    contains: Schema | boolean,
-    base: string,
-  ): unknown {
-    if (typeof contains === "boolean") return this.generateValue(schema, base);
-    const merged: Schema = {};
-    this.mergeAllOfInto(merged, [schema, contains], 0, base);
-    const { allOf: _, ...mergedWithoutAllOf } = merged;
-    return this.generateValue(mergedWithoutAllOf, base);
-  }
-
-  private generateObject(
-    schema: Schema,
-    base: string,
-  ): Record<string, unknown> {
-    const obj: Record<string, unknown> = {};
-    const props = effectiveProperties(schema) ?? {};
+  private generateObject(atoms: readonly Atom[]): Record<string, unknown> {
+    // The schemas of each property, required and dependentRequired, from
+    // every schema that applies to the object.
+    const properties = new Map<string, Part[]>();
+    const required: string[] = [];
+    const dependentRequired = new Map<string, string[]>();
+    for (const { schema, base } of atoms) {
+      for (const [name, property] of Object.entries(schema.properties ?? {})) {
+        const parts = properties.get(name);
+        if (parts) parts.push({ schema: property, base });
+        else properties.set(name, [{ schema: property, base }]);
+      }
+      for (const name of schema.required ?? []) {
+        if (!required.includes(name)) required.push(name);
+      }
+      for (
+        const [name, names] of Object.entries(schema.dependentRequired ?? {})
+      ) {
+        dependentRequired.set(name, [
+          ...dependentRequired.get(name) ?? [],
+          ...names,
+        ]);
+      }
+    }
 
     // Required properties, then those dependentRequired requires of the
-    // properties generated, until none is missing. Like required, a name
-    // `properties` does not declare is not made up.
-    const pending = effectiveRequired(schema);
+    // properties generated, until none is missing. A name no schema
+    // declares in `properties` is not made up (E1016).
+    const obj: Record<string, unknown> = {};
+    const pending = [...required];
     for (
       let name = pending.shift();
       name !== undefined;
       name = pending.shift()
     ) {
       if (Object.hasOwn(obj, name)) continue;
-      const propSchema = getOwn(props, name);
-      if (propSchema === undefined) continue;
-      obj[name] = this.generateValue(propSchema, base);
-      const dependents = schema.dependentRequired
-        ? getOwn(schema.dependentRequired, name)
-        : undefined;
-      if (dependents !== undefined) pending.push(...dependents);
+      const parts = properties.get(name);
+      if (parts === undefined) continue;
+      obj[name] = this.generateParts(parts);
+      pending.push(...dependentRequired.get(name) ?? []);
     }
 
     // FIXME: Revisit optional property generation strategy. Optional
@@ -859,4 +909,399 @@ export class RegistryResponseGenerator {
     }
     return picked;
   }
+}
+
+/** A schema that applies to a value, and the base URI its references resolve against. */
+interface Part {
+  schema: Schema | boolean;
+  base: string;
+}
+
+/** A schema object that applies to a value (see `expand`). */
+interface Atom {
+  schema: Schema;
+  base: string;
+}
+
+/** A part `expand` is to visit, or a schema object it has visited. */
+type Step = { part: Part } | { atom: Atom };
+
+/** What `expand` found to apply to one value. */
+interface Expanded {
+  /** The schema objects; a schema after the schemas it applies. */
+  atoms: Atom[];
+  /** For each part, the schema whose example and default stand for it (`headOf`). */
+  heads: (Schema | undefined)[];
+  /** No value can be generated: a cycle, an unresolved reference, `false`. */
+  unsatisfiable: boolean;
+  /** The references followed, left once the value is generated. */
+  entered: FragmentPointer[];
+}
+
+/** A value that could not be generated (`tryParts`). */
+const UNSATISFIABLE = Symbol("unsatisfiable");
+
+/**
+ * Keywords that do not restrict the values a schema accepts, or that the
+ * schema a wrapper wraps answers for (`wraps`). `nullable` and
+ * `discriminator` are OpenAPI's.
+ */
+const ANNOTATIONS = new Set([
+  "$id",
+  "$anchor",
+  "$schema",
+  "$comment",
+  "$defs",
+  "definitions",
+  "title",
+  "description",
+  "summary",
+  "deprecated",
+  "readOnly",
+  "writeOnly",
+  "externalDocs",
+  "xml",
+  "discriminator",
+  "nullable",
+  "example",
+  "examples",
+  "default",
+]);
+
+/**
+ * The one applicator a schema is, beside annotations only: `{ $ref }`,
+ * an allOf of one member, a oneOf or an anyOf. Its value is a value of
+ * what it wraps.
+ */
+function wraps(
+  schema: Schema,
+): "$ref" | "allOf" | "oneOf" | "anyOf" | undefined {
+  let applicator: "$ref" | "allOf" | "oneOf" | "anyOf" | undefined;
+  for (const key of Object.keys(schema)) {
+    if (ANNOTATIONS.has(key) || key.startsWith("x-")) continue;
+    if (
+      key !== "$ref" && key !== "allOf" && key !== "oneOf" && key !== "anyOf"
+    ) {
+      return undefined;
+    }
+    if (applicator !== undefined) return undefined;
+    applicator = key;
+  }
+  if (applicator === "allOf" && schema.allOf?.length !== 1) return undefined;
+  return applicator;
+}
+
+/**
+ * The schema whose `example`, `examples` and `default` stand for the
+ * whole value: the schema itself, or, while it has none and only wraps
+ * another (`wraps`), the one it wraps. Those of an allOf member, or of a
+ * `$ref` target beside other keywords, describe part of the value.
+ */
+function headOf(
+  schema: Schema | boolean | undefined,
+  wrapped: ReadonlyMap<Schema, Schema | boolean>,
+): Schema | undefined {
+  let head = schema;
+  for (let hops = 0; hops < 64; hops++) {
+    if (head === undefined || typeof head === "boolean") return undefined;
+    if (
+      head.example !== undefined || head.examples?.length ||
+      head.default !== undefined
+    ) {
+      return head;
+    }
+    const inner = wrapped.get(head);
+    if (inner === undefined) return head;
+    head = inner;
+  }
+  return undefined;
+}
+
+/** The types a schema declares (`type`, and `nullable` of OpenAPI 3.0). */
+function typesOf(schema: Schema): SchemaType[] | undefined {
+  if (schema.type === undefined) return undefined;
+  const types = Array.isArray(schema.type) ? [...schema.type] : [schema.type];
+  if (schema.nullable === true && !types.includes("null")) types.push("null");
+  return types;
+}
+
+/** Whether a value of `type` can be one of `allowed`. */
+function allows(allowed: readonly SchemaType[], type: SchemaType): boolean {
+  if (allowed.includes(type)) return true;
+  if (type === "integer") return allowed.includes("number");
+  if (type === "number") return allowed.includes("integer");
+  return false;
+}
+
+/**
+ * The types every atom that declares one allows, in the order of the
+ * first; undefined when none declares one. An integer is a number.
+ */
+function declaredTypes(atoms: readonly Atom[]): SchemaType[] | undefined {
+  let allowed: SchemaType[] | undefined;
+  for (const { schema } of atoms) {
+    const own = typesOf(schema);
+    if (own === undefined) continue;
+    allowed = allowed === undefined
+      ? own
+      : allowed.flatMap<SchemaType>((type) => {
+        if (own.includes(type)) return [type];
+        // An integer and a number: an integer.
+        if (allows(own, type)) return ["integer"];
+        return [];
+      });
+  }
+  return allowed;
+}
+
+/**
+ * The type to generate for the atoms of a value: one they all declare,
+ * not `null` when another is possible; else what their keywords imply.
+ */
+function combinedType(atoms: readonly Atom[]): SchemaType | null {
+  const allowed = declaredTypes(atoms);
+  if (allowed !== undefined && allowed.length > 0) {
+    return allowed.find((type) => type !== "null") ?? "null";
+  }
+  if (allowed !== undefined) {
+    // Types no value has together, a spec issue: the last declared, as
+    // the later of the members of an allOf is the more specific in the
+    // specs seen.
+    for (const { schema } of [...atoms].reverse()) {
+      const own = typesOf(schema);
+      if (own !== undefined) return own.find((t) => t !== "null") ?? null;
+    }
+  }
+  // No type: what the keywords of an atom imply.
+  for (const { schema } of atoms) {
+    const type = ownType(schema);
+    if (type !== null) return type;
+  }
+  return null;
+}
+
+/**
+ * The type a schema's own keywords give or imply. Its allOf, anyOf and
+ * oneOf are atoms of their own (`expand`), so they are not read here.
+ */
+function ownType(schema: Schema): SchemaType | null {
+  const { allOf: _allOf, anyOf: _anyOf, oneOf: _oneOf, ...own } = schema;
+  return effectiveType(own);
+}
+
+/** The values every atom's `enum` allows; undefined when none has one. */
+function enumValues(atoms: readonly Atom[]): unknown[] | undefined {
+  let values: unknown[] | undefined;
+  let first: unknown[] | undefined;
+  for (const { schema } of atoms) {
+    const own = schema.enum;
+    if (!own?.length) continue;
+    first ??= own;
+    values = values === undefined
+      ? [...own]
+      : values.filter((value) => own.some((other) => jsonEqual(value, other)));
+  }
+  // No value is in every enum: the first enum, as no value is valid.
+  if (values === undefined || values.length === 0) return first;
+  // Of those, the ones the other keywords of the atoms allow.
+  const fitting = values.filter((value) => withinScalars(value, atoms));
+  return fitting.length > 0 ? fitting : values;
+}
+
+/**
+ * Whether `value`, a string, number, boolean or null, is one every atom
+ * allows: its const, its enum, its type and bounds.
+ */
+function allAllow(value: unknown, atoms: readonly Atom[]): boolean {
+  if (typeof value === "object" && value !== null) return false;
+  for (const { schema } of atoms) {
+    if (schema.const !== undefined && !jsonEqual(schema.const, value)) {
+      return false;
+    }
+    if (
+      schema.enum?.length && !schema.enum.some((e) => jsonEqual(e, value))
+    ) {
+      return false;
+    }
+  }
+  return withinScalars(value, atoms);
+}
+
+/** The type of a JSON value, as `type` names it. */
+function jsonType(value: unknown): SchemaType {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "array";
+  switch (typeof value) {
+    case "boolean":
+      return "boolean";
+    case "number":
+      return Number.isInteger(value) ? "integer" : "number";
+    case "string":
+      return "string";
+    default:
+      return "object";
+  }
+}
+
+/**
+ * Whether `value` has a type every atom allows and is within their
+ * bounds, multipleOf and lengths.
+ */
+function withinScalars(value: unknown, atoms: readonly Atom[]): boolean {
+  const allowed = declaredTypes(atoms);
+  if (allowed !== undefined && !allows(allowed, jsonType(value))) return false;
+  for (const { schema } of atoms) {
+    if (typeof value === "number") {
+      const lower = lowerBound(schema);
+      if (
+        lower !== undefined &&
+        (lower.exclusive ? value <= lower.value : value < lower.value)
+      ) {
+        return false;
+      }
+      const upper = upperBound(schema);
+      if (
+        upper !== undefined &&
+        (upper.exclusive ? value >= upper.value : value > upper.value)
+      ) {
+        return false;
+      }
+      if (
+        schema.multipleOf !== undefined &&
+        !Number.isInteger(value / schema.multipleOf)
+      ) {
+        return false;
+      }
+    }
+    if (typeof value === "string") {
+      const length = [...value].length;
+      if (schema.minLength !== undefined && length < schema.minLength) {
+        return false;
+      }
+      if (schema.maxLength !== undefined && length > schema.maxLength) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+/** A bound on a number: its value, and whether the value itself is excluded. */
+interface Bound {
+  value: number;
+  exclusive: boolean;
+}
+
+function lowerBound(schema: Schema): Bound | undefined {
+  const bounds: Bound[] = [];
+  if (typeof schema.exclusiveMinimum === "number") {
+    bounds.push({ value: schema.exclusiveMinimum, exclusive: true });
+  }
+  if (schema.minimum !== undefined) {
+    // OpenAPI 3.0: exclusiveMinimum: true excludes the minimum.
+    bounds.push({
+      value: schema.minimum,
+      exclusive: schema.exclusiveMinimum === true,
+    });
+  }
+  return bounds.reduce<Bound | undefined>(
+    (a, b) => tighter(a, b, 1),
+    undefined,
+  );
+}
+
+function upperBound(schema: Schema): Bound | undefined {
+  const bounds: Bound[] = [];
+  if (typeof schema.exclusiveMaximum === "number") {
+    bounds.push({ value: schema.exclusiveMaximum, exclusive: true });
+  }
+  if (schema.maximum !== undefined) {
+    bounds.push({
+      value: schema.maximum,
+      exclusive: schema.exclusiveMaximum === true,
+    });
+  }
+  return bounds.reduce<Bound | undefined>(
+    (a, b) => tighter(a, b, -1),
+    undefined,
+  );
+}
+
+/** The tighter of two lower (`sign` 1) or upper (`sign` -1) bounds. */
+function tighter(
+  a: Bound | undefined,
+  b: Bound | undefined,
+  sign: 1 | -1,
+): Bound | undefined {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  if (a.value !== b.value) return (a.value - b.value) * sign > 0 ? a : b;
+  return a.exclusive ? a : b;
+}
+
+function greatestCommonDivisor(a: number, b: number): number {
+  return b === 0 ? a : greatestCommonDivisor(b, a % b);
+}
+
+/** A multiple of both; for integers the least. */
+function commonMultiple(a: number, b: number): number {
+  if (Number.isInteger(a) && Number.isInteger(b)) {
+    return (a / greatestCommonDivisor(a, b)) * b;
+  }
+  if (Number.isInteger(a / b)) return a;
+  if (Number.isInteger(b / a)) return b;
+  return a;
+}
+
+function maxOf(values: readonly (number | undefined)[]): number | undefined {
+  const defined = values.filter((value) => value !== undefined);
+  return defined.length > 0 ? Math.max(...defined) : undefined;
+}
+
+function minOf(values: readonly (number | undefined)[]): number | undefined {
+  const defined = values.filter((value) => value !== undefined);
+  return defined.length > 0 ? Math.min(...defined) : undefined;
+}
+
+/**
+ * The bounds, format and multipleOf of a string or number every atom
+ * allows, as one schema the scalar generators read. One atom is itself.
+ */
+function scalarSchema(atoms: readonly Atom[]): Schema {
+  const [only] = atoms;
+  if (atoms.length === 1 && only !== undefined) return only.schema;
+  const merged: Schema = {};
+  let lower: Bound | undefined;
+  let upper: Bound | undefined;
+  for (const { schema } of atoms) {
+    lower = tighter(lower, lowerBound(schema), 1);
+    upper = tighter(upper, upperBound(schema), -1);
+    merged.format ??= schema.format;
+    if (schema.multipleOf !== undefined) {
+      merged.multipleOf = merged.multipleOf === undefined
+        ? schema.multipleOf
+        : commonMultiple(merged.multipleOf, schema.multipleOf);
+    }
+  }
+  const minLength = maxOf(atoms.map(({ schema }) => schema.minLength));
+  const maxLength = minOf(atoms.map(({ schema }) => schema.maxLength));
+  if (minLength !== undefined) merged.minLength = minLength;
+  if (maxLength !== undefined) merged.maxLength = maxLength;
+  if (lower !== undefined) {
+    if (lower.exclusive) merged.exclusiveMinimum = lower.value;
+    else merged.minimum = lower.value;
+  }
+  if (upper !== undefined) {
+    if (upper.exclusive) merged.exclusiveMaximum = upper.value;
+    else merged.maximum = upper.value;
+  }
+  return merged;
+}
+
+/** The schema of the items after a schema's prefixItems, if it says. */
+function restItems(schema: Schema): Schema | boolean | undefined {
+  if (schema.items !== undefined && !Array.isArray(schema.items)) {
+    return schema.items;
+  }
+  return schema.unevaluatedItems;
 }
