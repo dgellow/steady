@@ -10,7 +10,7 @@
  * Links are immutable, so siblings share their parent.
  */
 
-import { escapeSegment, type PointerPath } from "./json-pointer.ts";
+import { escapeFragmentSegment, type PointerPath } from "./json-pointer.ts";
 import type { FragmentPointer } from "./mod.ts";
 
 export interface PathLink {
@@ -81,7 +81,7 @@ export function formatLink(at: PathLink | null): FragmentPointer {
   for (let i = unformatted.length - 1; i >= 0; i--) {
     const link = unformatted[i];
     if (link === undefined) continue;
-    pointer = `${pointer}/${escapeSegment(link.segment)}`;
+    pointer = `${pointer}/${escapeFragmentSegment(link.segment)}`;
     FORMATTED.set(link, pointer);
   }
   return pointer;
