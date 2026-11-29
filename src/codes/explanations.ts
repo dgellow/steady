@@ -1098,7 +1098,9 @@ const EXPLANATIONS: Record<ECode, Explanation> = {
 
   E3021: {
     description: "The request body could not be parsed. Either the JSON is\n" +
-      "malformed (syntax error) or the body stream could not be read.",
+      "malformed (syntax error), a multipart part the spec declares as\n" +
+      "JSON is not JSON, or the body stream could not be read. The body\n" +
+      "is then not validated, and not reported as missing (E3005).",
     reasoning:
       "This is an SDK issue. The SDK serializes the request body. If\n" +
       "the Content-Type says application/json but the body is not valid\n" +

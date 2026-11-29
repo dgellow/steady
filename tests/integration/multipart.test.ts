@@ -290,8 +290,7 @@ Deno.test({
 });
 
 Deno.test({
-  name:
-    "multipart: malformed JSON in a JSON-typed part produces validation error, not crash",
+  name: "multipart: malformed JSON in a JSON-typed part is E3021 at the part",
   fn: async () => {
     await withServer(SPEC, async (ctx) => {
       const form = new FormData();
@@ -315,9 +314,17 @@ Deno.test({
         body: form,
       });
 
-      // Should get a validation error, not a 500
-      assertEquals(response.status < 500, true);
-      await response.body?.cancel();
+      // The part is declared application/json and is not JSON: E3021 at
+      // the part, not a type error for a string.
+      assertEquals(response.status, 400);
+      const body = await response.json();
+      assertEquals(
+        body.steady.errors.map((e: { code: string; path: string }) => [
+          e.code,
+          e.path,
+        ]),
+        [["E3021", "body.metadata"]],
+      );
     });
   },
 });

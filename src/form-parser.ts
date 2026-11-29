@@ -31,6 +31,23 @@ export interface ParsedFormData {
   files: Map<string, File | File[]>;
 }
 
+/**
+ * A part the spec declares in a JSON media type whose body is not JSON.
+ * It is not read as a value of another type: the request is not
+ * readable as the spec describes it (E3021).
+ */
+export interface MalformedPart {
+  name: string;
+  mediaType: MediaTypeEssence;
+  /** Why the part could not be read (the JSON parser's message). */
+  reason: string;
+}
+
+/** A multipart body: its fields and files, and the parts it could not read. */
+export interface ParsedMultipart extends ParsedFormData {
+  malformedParts: MalformedPart[];
+}
+
 // Re-export format types for external use
 export type { ConcreteArrayFormat, ConcreteObjectFormat };
 
@@ -62,20 +79,21 @@ export interface FormParserOptions {
  *
  * Per entry, if `partContentTypes[key]` is a JSON media type the part
  * body is read as text and `JSON.parse`d into place under `key`; the
- * key is never split. All other entries go through `parseFormEntries`
- * for key splitting and scalar coercion.
+ * key is never split. A part that is not JSON is left out of `data` and
+ * listed in `malformedParts`. All other entries go through
+ * `parseFormEntries` for key splitting and scalar coercion.
  *
  * @param formData - Native FormData from `request.formData()`
  * @param options - Parsing options including schema and part content
  *   types for JSON-part decoding
  * @returns Parsed form data with nested objects and type-coerced
  *   values; File instances moved to the `files` map with `"[File]"`
- *   placeholders in the data tree
+ *   placeholders in the data tree; the JSON parts that are not JSON
  */
 export async function parseFormData(
   formData: FormData,
   options: FormParserOptions = {},
-): Promise<ParsedFormData> {
+): Promise<ParsedMultipart> {
   const { schema, resolveSchema, partContentTypes } = options;
   const format: FormFormat = {
     array: options.formArrayFormat ?? "repeat",
@@ -85,6 +103,7 @@ export async function parseFormData(
 
   const kernelEntries: [string, string | File][] = [];
   const jsonBuckets = new Map<string, unknown[]>();
+  const malformedParts: MalformedPart[] = [];
 
   for (const [key, value] of formData.entries()) {
     const essence = partContentTypes
@@ -92,17 +111,21 @@ export async function parseFormData(
       : undefined;
     if (essence && isJsonMediaType(essence)) {
       const text = value instanceof File ? await value.text() : value;
+      let parsed: unknown;
       try {
-        const parsed = JSON.parse(text);
-        const bucket = jsonBuckets.get(key);
-        if (bucket) bucket.push(parsed);
-        else jsonBuckets.set(key, [parsed]);
-      } catch {
-        // Malformed JSON for a part the spec said is JSON: let the
-        // kernel handle it as a normal entry. Validation downstream
-        // sees the type mismatch and reports it.
-        kernelEntries.push([key, value]);
+        parsed = JSON.parse(text);
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) throw error;
+        malformedParts.push({
+          name: key,
+          mediaType: essence,
+          reason: error.message,
+        });
+        continue;
       }
+      const bucket = jsonBuckets.get(key);
+      if (bucket) bucket.push(parsed);
+      else jsonBuckets.set(key, [parsed]);
       continue;
     }
     kernelEntries.push([key, value]);
@@ -123,7 +146,7 @@ export async function parseFormData(
   }
 
   const files = extractFiles(data);
-  return { data, files };
+  return { data, files, malformedParts };
 }
 
 /**
