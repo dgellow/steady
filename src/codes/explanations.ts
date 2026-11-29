@@ -881,16 +881,19 @@ const EXPLANATIONS: Record<ECode, Explanation> = {
 
   E3011: {
     description:
-      "A discriminator value doesn't match any of the expected mapping\n" +
-      "keys. The spec uses a discriminator to determine which variant\n" +
-      "of a oneOf/anyOf applies, but the SDK sent an unrecognized value.",
+      "A discriminator value selects none of the variants of a oneOf or\n" +
+      "anyOf that failed validation. A value selects the schema its\n" +
+      "mapping entry names, or else the component schema of that name\n" +
+      "(OpenAPI, Discriminator Object); a variant whose discriminating\n" +
+      "property has a const or enum takes those values. Reported only\n" +
+      "when every variant can be selected by some value.",
     reasoning:
       "This is an SDK issue with medium confidence. If the SDK provides\n" +
       "typed discriminator options (e.g., Type.CAT, Type.DOG), a wrong\n" +
       "value means the SDK's type enum is stale. If the value comes\n" +
       "from user input, it could be test data.",
-    example: '  # Spec discriminator: petType with values ["cat", "dog"]\n' +
-      '  # SDK sends: {"petType": "fish"}   ("fish" not in mapping)',
+    example: "  # oneOf: [$ref Cat, $ref Dog], discriminator: petType\n" +
+      '  # SDK sends: {"petType": "Fish"}   (no schema named Fish)',
     fix: "Check the SDK's discriminator value mapping. If using a typed\n" +
       "enum, verify it includes all variants from the spec.",
     seeAlso: ["E3016"],

@@ -53,6 +53,8 @@ export interface CompositionContext {
   schema: Schema;
   /** Request data at this path (for discriminator, property overlap). */
   data: unknown;
+  /** The schema a `$ref` names, as `SpecResolver.resolveRef`. */
+  resolveRef: SpecResolver["resolveRef"];
 }
 
 /**

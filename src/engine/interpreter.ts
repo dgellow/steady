@@ -67,6 +67,7 @@ export function interpret(
         schemaPath: node.schemaPath,
         schema,
         data: nodeData,
+        resolveRef: (ref) => spec.resolveRef(ref),
       };
 
       // The variants of a composition apply to the same value as the

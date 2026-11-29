@@ -24,6 +24,7 @@ function makeContext(schema: Schema): CompositionContext {
     schemaPath: "#/allOf",
     schema,
     data: {},
+    resolveRef: () => undefined,
   };
 }
 

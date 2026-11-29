@@ -5,11 +5,13 @@
  * structural matches are fine. They all contribute diagnostics.
  *
  * Cases:
- * 1. One or more structural matches → success, merge their diagnostics
- * 2. Zero structural matches → same analysis as oneOf's zero-match case
+ * 1. A discriminator selects the variant (`attributeDiscriminated`)
+ * 2. One or more structural matches → success, merge their diagnostics
+ * 3. Zero structural matches → same analysis as oneOf's zero-match case
  */
 
 import type { CompositionContext, InterpretResult } from "../types.ts";
+import { attributeDiscriminated } from "./discriminator.ts";
 import { analyzeAllFailed } from "./variant-analysis.ts";
 
 /**
@@ -19,9 +21,16 @@ export function attributeAnyOf(
   childResults: InterpretResult[],
   context: CompositionContext,
 ): InterpretResult {
+  const discriminated = attributeDiscriminated(
+    childResults,
+    context,
+    context.schema.anyOf ?? [],
+  );
+  if (discriminated !== undefined) return discriminated;
+
   const structuralMatches = childResults.filter((c) => c.structurallyValid);
 
-  // 1. One or more structural matches → success
+  // 2. One or more structural matches → success
   if (structuralMatches.length >= 1) {
     return {
       diagnostics: structuralMatches.flatMap((c) => c.diagnostics),
@@ -30,6 +39,6 @@ export function attributeAnyOf(
     };
   }
 
-  // 2. Zero structural matches → same analysis as oneOf
+  // 3. Zero structural matches → same analysis as oneOf
   return analyzeAllFailed(childResults, context);
 }

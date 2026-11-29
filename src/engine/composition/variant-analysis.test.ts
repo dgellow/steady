@@ -26,6 +26,7 @@ function makeContext(
     schemaPath: "#/oneOf",
     schema: {},
     data: {},
+    resolveRef: () => undefined,
     ...overrides,
   };
 }

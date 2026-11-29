@@ -36,6 +36,12 @@ export {
   type ShadowedField,
 } from "./paths.ts";
 export {
+  discriminatedVariant,
+  discriminatingValues,
+  type Discriminator,
+  type ResolveReference,
+} from "./discriminator.ts";
+export {
   isInterimStatus,
   isNullBodyStatus,
   isRedirectStatus,

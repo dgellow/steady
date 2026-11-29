@@ -1,8 +1,18 @@
 import { assertEquals } from "@std/assert";
-import type { Schema } from "@steady/json-schema";
+import { type Schema, SchemaRegistry } from "@steady/json-schema";
 import type { CompositionContext, InterpretResult } from "../types.ts";
 import type { Diagnostic } from "../../diagnostic.ts";
 import { attributeOneOf } from "./one-of.ts";
+
+/** The components the variants of these tests refer to. */
+const registry = SchemaRegistry.fromSpec({
+  components: {
+    schemas: {
+      CardPayment: { type: "object" },
+      BankPayment: { type: "object" },
+    },
+  },
+});
 
 function makeDiag(
   overrides: Partial<Diagnostic> & { code: string },
@@ -27,6 +37,7 @@ function makeContext(
     schemaPath: "#/oneOf",
     schema,
     data,
+    resolveRef: (ref) => registry.resolveRef(ref)?.raw,
   };
 }
 
@@ -227,36 +238,42 @@ Deno.test("attributeOneOf", async (t) => {
     assertEquals(result.diagnostics[0]!.attribution.confidence, 0.95);
   });
 
-  await t.step("discriminator with missing property → E3007", () => {
-    const schema: Schema = {
-      discriminator: { propertyName: "type" },
-      oneOf: [
-        { properties: { type: { const: "card" } } },
-        { properties: { type: { const: "bank" } } },
-      ],
-    };
+  await t.step(
+    "discriminator with missing property: it does not decide",
+    () => {
+      const schema: Schema = {
+        discriminator: { propertyName: "type" },
+        oneOf: [
+          { properties: { type: { const: "card" } } },
+          { properties: { type: { const: "bank" } } },
+        ],
+      };
 
-    // Request data has no "type" property
-    const result = attributeOneOf(
-      [
-        {
-          diagnostics: [],
-          structurallyValid: false,
-          structuralFailureCount: 1,
-        },
-        {
-          diagnostics: [],
-          structurallyValid: false,
-          structuralFailureCount: 1,
-        },
-      ],
-      makeContext(schema, { name: "Alice" }),
-    );
+      // Request data has no "type" property
+      const result = attributeOneOf(
+        [
+          {
+            diagnostics: [],
+            structurallyValid: false,
+            structuralFailureCount: 1,
+          },
+          {
+            diagnostics: [],
+            structurallyValid: false,
+            structuralFailureCount: 1,
+          },
+        ],
+        makeContext(schema, { name: "Alice" }),
+      );
 
-    assertEquals(result.diagnostics.length, 1);
-    assertEquals(result.diagnostics[0]!.code, "E3007");
-    assertEquals(result.diagnostics[0]!.attribution.confidence, 0.95);
-  });
+      // OpenAPI leaves the absent property undefined: the variants are
+      // analysed as without a discriminator.
+      assertEquals(
+        result.diagnostics.some((d) => d.message.includes("discriminator")),
+        false,
+      );
+    },
+  );
 
   await t.step("discriminator with invalid value → E3011", () => {
     const schema: Schema = {
@@ -409,7 +426,7 @@ Deno.test("attributeOneOf", async (t) => {
     assertEquals(result.diagnostics[0]!.attribution.confidence, 0.95);
   });
 
-  await t.step("discriminator with non-object data → E3007", () => {
+  await t.step("discriminator with non-object data: it does not decide", () => {
     const schema: Schema = {
       discriminator: { propertyName: "type" },
       oneOf: [
@@ -427,7 +444,10 @@ Deno.test("attributeOneOf", async (t) => {
       makeContext(schema, "not an object"),
     );
 
-    assertEquals(result.diagnostics[0]!.code, "E3007");
+    assertEquals(
+      result.diagnostics.some((d) => d.message.includes("discriminator")),
+      false,
+    );
   });
 
   await t.step("discriminator with enum-based variant matching", () => {
