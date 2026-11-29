@@ -158,6 +158,15 @@ function interpretLeaf(
     );
   }
 
+  // The allOf + additionalProperties pitfall: a member closes the object
+  // without seeing the property another member declares.
+  if (
+    diagnostic.code === "E3009" && node.evaluatedBySibling === true &&
+    node.field !== undefined
+  ) {
+    diagnostic = declaredBySibling(diagnostic, node.keyword, node.field);
+  }
+
   return withWrongType(
     {
       diagnostics: [diagnostic],
@@ -166,6 +175,33 @@ function interpretLeaf(
     },
     node.keyword === "type",
   );
+}
+
+/**
+ * Re-attribute an unknown property (E3009) to the spec: another member of
+ * the allOf declares it, and the member whose `keyword` rejects it does not
+ * see its siblings (JSON Schema evaluates each member by itself).
+ */
+function declaredBySibling(
+  diagnostic: Diagnostic,
+  keyword: string,
+  field: string,
+): Diagnostic {
+  return {
+    ...diagnostic,
+    category: "spec-issue",
+    attribution: {
+      confidence: 1.0,
+      reasoning: [
+        `allOf + ${keyword} pitfall`,
+        `Property '${field}' is declared by another member of the allOf`,
+        `The member with ${keyword}: false does not see its siblings`,
+        ...diagnostic.attribution.reasoning.slice(1),
+      ],
+    },
+    suggestion:
+      `Close the composed object with unevaluatedProperties: false next to the allOf, instead of ${keyword}: false in a member`,
+  };
 }
 
 /**
