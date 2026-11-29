@@ -16,6 +16,7 @@ export {
   isStreamingMediaType,
   isUrlEncoded,
   isWildcard,
+  isXmlMediaType,
   isYamlMediaType,
   negotiateMediaType,
   parseAccept,

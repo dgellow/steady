@@ -150,3 +150,67 @@ Deno.test("startup: E1029 names each media type a structured body cannot be writ
     ]);
   });
 });
+
+Deno.test("XML: written as the XML Object describes when the schema names the root", async () => {
+  const xmlSpec = {
+    openapi: "3.1.0",
+    info: { title: "xml", version: "1" },
+    paths: {
+      "/pet": {
+        get: {
+          responses: {
+            "200": {
+              description: "ok",
+              content: {
+                "application/xml": {
+                  schema: { $ref: "#/components/schemas/Pet" },
+                },
+              },
+            },
+          },
+        },
+      },
+      "/inline": {
+        get: {
+          responses: {
+            "200": {
+              description: "ok",
+              content: { "application/xml": { schema: SCHEMA } },
+            },
+          },
+        },
+      },
+    },
+    components: {
+      schemas: {
+        Pet: {
+          type: "object",
+          required: ["id", "name", "tags"],
+          properties: {
+            id: { const: 7, xml: { attribute: true } },
+            name: { const: "Rex" },
+            tags: {
+              type: "array",
+              items: { const: "good", xml: { name: "tag" } },
+              xml: { wrapped: true },
+            },
+          },
+        },
+      },
+    },
+  };
+  await withSteady(xmlSpec, async (s) => {
+    // Only the inline root, which has no name, is noted.
+    assertEquals(s.startupCodes, ["E1029"]);
+    const pet = await get(s, "/pet");
+    assertEquals(pet.type, "application/xml");
+    assertEquals(pet.warning, null);
+    assertEquals(
+      pet.body,
+      '<Pet id="7">\n  <name>Rex</name>\n  <tags>\n    <tag>good</tag>\n  </tags>\n</Pet>\n',
+    );
+    const inline = await get(s, "/inline");
+    assertEquals(inline.warning, "serialized-as-json");
+    assertEquals(JSON.parse(inline.body), { id: 7 });
+  });
+});
