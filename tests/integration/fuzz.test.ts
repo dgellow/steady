@@ -218,8 +218,6 @@ const FUZZ_SPEC = "./tests/specs/fuzz-test-spec.yaml";
 
 Deno.test({
   name: "fuzz session: finds no false positives",
-  sanitizeOps: false,
-  sanitizeResources: false,
   fn: async (t) => {
     await withServer(FUZZ_SPEC, async (ctx) => {
       const { spec } = await parseSpecFromFile(FUZZ_SPEC);
@@ -284,8 +282,6 @@ Deno.test({
 
 Deno.test({
   name: "fuzz session: maxCases budget is respected",
-  sanitizeOps: false,
-  sanitizeResources: false,
   fn: async () => {
     await withServer(FUZZ_SPEC, async (ctx) => {
       const { spec } = await parseSpecFromFile(FUZZ_SPEC);
@@ -344,8 +340,6 @@ async function findSpecs(dir: string): Promise<string[]> {
 Deno.test({
   name: "fuzz session: openapi-directory has no false positives",
   ignore: !Deno.env.get("STEADY_FUZZ"),
-  sanitizeOps: false,
-  sanitizeResources: false,
   fn: async (t) => {
     const specs = await findSpecs(OPENAPI_DIR);
 

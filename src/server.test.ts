@@ -9,15 +9,11 @@
  * - Special endpoints (health, spec)
  */
 
-import { assertEquals, assertExists } from "@std/assert";
+import { assertEquals, assertExists, assertNotEquals } from "@std/assert";
 import { MockServer } from "./server/mod.ts";
 import { parseSpecFromFile } from "../packages/openapi/mod.ts";
 
 const TEST_SPEC_PATH = "./tests/specs/test-api.yaml";
-
-// Server tests use signal handlers for graceful shutdown, which causes leak detection to fail.
-// Disable sanitizers for these integration tests.
-const serverTestOpts = { sanitizeOps: false, sanitizeResources: false };
 
 /** Helper to create a server and ensure cleanup */
 async function withServer(
@@ -46,7 +42,6 @@ async function withServer(
 
 Deno.test({
   name: "Server: X-Steady-Request-Valid is true for valid request",
-  ...serverTestOpts,
 }, async () => {
   await withServer({}, async (_server, baseUrl) => {
     const response = await fetch(`${baseUrl}/users`);
@@ -60,7 +55,6 @@ Deno.test({
 Deno.test({
   name:
     "Server: X-Steady-Request-Valid is false when body has missing required field",
-  ...serverTestOpts,
 }, async () => {
   await withServer({}, async (_server, baseUrl) => {
     const response = await fetch(`${baseUrl}/users`, {
@@ -86,7 +80,6 @@ Deno.test({
 
 Deno.test({
   name: "Server: X-Steady headers present on 404",
-  ...serverTestOpts,
 }, async () => {
   await withServer({}, async (_server, baseUrl) => {
     const response = await fetch(`${baseUrl}/nonexistent`);
@@ -103,7 +96,6 @@ Deno.test({
 
 Deno.test({
   name: "Server: session accumulates diagnostics across requests",
-  ...serverTestOpts,
 }, async () => {
   await withServer({}, async (_server, baseUrl) => {
     const sessionId = crypto.randomUUID();
@@ -137,7 +129,6 @@ Deno.test({
 
 Deno.test({
   name: "Server: session returns 404 for unknown session",
-  ...serverTestOpts,
 }, async () => {
   await withServer({}, async (_server, baseUrl) => {
     const response = await fetch(
@@ -150,7 +141,6 @@ Deno.test({
 
 Deno.test({
   name: "Server: session tracks 404 diagnostics",
-  ...serverTestOpts,
 }, async () => {
   await withServer({}, async (_server, baseUrl) => {
     const sessionId = crypto.randomUUID();
@@ -175,7 +165,7 @@ Deno.test({
 // =============================================================================
 
 Deno.test(
-  { name: "Server: matches exact paths", ...serverTestOpts },
+  "Server: matches exact paths",
   async () => {
     await withServer({}, async (_server, baseUrl) => {
       const response = await fetch(`${baseUrl}/users`);
@@ -189,7 +179,7 @@ Deno.test(
 );
 
 Deno.test(
-  { name: "Server: matches parameterized paths", ...serverTestOpts },
+  "Server: matches parameterized paths",
   async () => {
     await withServer({}, async (_server, baseUrl) => {
       const response = await fetch(`${baseUrl}/users/123`);
@@ -202,7 +192,7 @@ Deno.test(
 );
 
 Deno.test(
-  { name: "Server: returns 404 for unknown paths", ...serverTestOpts },
+  "Server: returns 404 for unknown paths",
   async () => {
     await withServer({}, async (_server, baseUrl) => {
       const response = await fetch(`${baseUrl}/unknown/path`);
@@ -216,7 +206,6 @@ Deno.test(
 
 Deno.test({
   name: "Server: returns 405 for wrong HTTP method",
-  ...serverTestOpts,
 }, async () => {
   await withServer({}, async (_server, baseUrl) => {
     const response = await fetch(`${baseUrl}/users/123`, { method: "DELETE" });
@@ -230,7 +219,6 @@ Deno.test({
 
 Deno.test({
   name: "Server: a method OpenAPI cannot describe is diagnosed like any other",
-  ...serverTestOpts,
 }, async () => {
   await withServer({}, async (_server, baseUrl) => {
     // The SDK sent a method the spec does not define for this path. That is
@@ -268,7 +256,6 @@ Deno.test({
 
 Deno.test({
   name: "Server: 404 for an unknown path has no Allow header",
-  ...serverTestOpts,
 }, async () => {
   await withServer({}, async (_server, baseUrl) => {
     const response = await fetch(`${baseUrl}/unknown/path`);
@@ -283,7 +270,7 @@ Deno.test({
 // =============================================================================
 
 Deno.test(
-  { name: "Server: returns example from spec", ...serverTestOpts },
+  "Server: returns example from spec",
   async () => {
     await withServer({}, async (_server, baseUrl) => {
       const response = await fetch(`${baseUrl}/health`);
@@ -297,7 +284,6 @@ Deno.test(
 
 Deno.test({
   name: "Server: includes X-Steady-Matched-Path header",
-  ...serverTestOpts,
 }, async () => {
   await withServer({}, async (_server, baseUrl) => {
     const response = await fetch(`${baseUrl}/users/456`);
@@ -312,7 +298,6 @@ Deno.test({
 Deno.test({
   name:
     "Server: returns empty JSON object when Accept: application/json but no content defined",
-  ...serverTestOpts,
 }, async () => {
   await withServer({}, async (_server, baseUrl) => {
     const response = await fetch(`${baseUrl}/void-response`, {
@@ -337,7 +322,6 @@ Deno.test({
 Deno.test({
   name:
     "Server: no Content-Type when client doesn't accept JSON and no content defined",
-  ...serverTestOpts,
 }, async () => {
   await withServer({}, async (_server, baseUrl) => {
     const response = await fetch(`${baseUrl}/void-response`, {
@@ -361,7 +345,6 @@ Deno.test({
 
 Deno.test({
   name: "Server: readOnly properties should not be required in request body",
-  ...serverTestOpts,
 }, async () => {
   await withServer({}, async (_server, baseUrl) => {
     // Send request with only 'name' - 'id' is readOnly so shouldn't be required
@@ -387,7 +370,6 @@ Deno.test({
 Deno.test({
   name:
     "Server: rejectOnSdkError=false returns mock response for validation failures",
-  ...serverTestOpts,
 }, async () => {
   await withServer({ rejectOnSdkError: false }, async (_server, baseUrl) => {
     // Missing required 'email' field, permissive mode returns mock
@@ -404,7 +386,6 @@ Deno.test({
 
 Deno.test({
   name: "Server: default rejects invalid requests with 400 and steady.errors",
-  ...serverTestOpts,
 }, async () => {
   await withServer({}, async (_server, baseUrl) => {
     const response = await fetch(`${baseUrl}/users`, {
@@ -428,7 +409,6 @@ Deno.test({
 Deno.test({
   name:
     "Server: X-Steady-Reject-On-Error: false header overrides default to allow",
-  ...serverTestOpts,
 }, async () => {
   await withServer({}, async (_server, baseUrl) => {
     const response = await fetch(`${baseUrl}/users`, {
@@ -449,7 +429,6 @@ Deno.test({
 Deno.test({
   name:
     "Server: X-Steady-Reject-On-Error: false overrides default reject behavior",
-  ...serverTestOpts,
 }, async () => {
   await withServer(
     {},
@@ -477,7 +456,6 @@ Deno.test({
 Deno.test({
   name:
     "Server: rejectOnSdkError=false returns mock response for invalid path param",
-  ...serverTestOpts,
 }, async () => {
   await withServer({ rejectOnSdkError: false }, async (_server, baseUrl) => {
     const response = await fetch(`${baseUrl}/users/not-a-number`);
@@ -489,7 +467,6 @@ Deno.test({
 Deno.test({
   name:
     "Server: rejectOnSdkError=false returns mock with X-Steady-Request-Valid: false for missing header",
-  ...serverTestOpts,
 }, async () => {
   await withServer({ rejectOnSdkError: false }, async (_server, baseUrl) => {
     // Missing required X-API-Key header. Engine produces E3004 (sdk-issue).
@@ -502,7 +479,6 @@ Deno.test({
 
 Deno.test({
   name: "Server: default rejects missing required header with 400",
-  ...serverTestOpts,
 }, async () => {
   await withServer(
     {},
@@ -515,7 +491,7 @@ Deno.test({
 });
 
 Deno.test(
-  { name: "Server: accepts valid required headers", ...serverTestOpts },
+  "Server: accepts valid required headers",
   async () => {
     await withServer({}, async (_server, baseUrl) => {
       const response = await fetch(`${baseUrl}/items`, {
@@ -528,7 +504,7 @@ Deno.test(
 );
 
 Deno.test(
-  { name: "Server: accepts valid request body", ...serverTestOpts },
+  "Server: accepts valid request body",
   async () => {
     await withServer({}, async (_server, baseUrl) => {
       const response = await fetch(`${baseUrl}/users`, {
@@ -549,7 +525,6 @@ Deno.test(
 Deno.test(
   {
     name: "Server: invalid query param returns mock response by default",
-    ...serverTestOpts,
   },
   async () => {
     await withServer({}, async (_server, baseUrl) => {
@@ -561,7 +536,7 @@ Deno.test(
 );
 
 Deno.test(
-  { name: "Server: accepts valid query parameters", ...serverTestOpts },
+  "Server: accepts valid query parameters",
   async () => {
     await withServer({}, async (_server, baseUrl) => {
       const response = await fetch(`${baseUrl}/users?limit=50&offset=10`);
@@ -578,7 +553,6 @@ Deno.test(
 Deno.test({
   name:
     "Server: rejectOnSdkError=false returns mock response despite validation errors",
-  ...serverTestOpts,
 }, async () => {
   await withServer({ rejectOnSdkError: false }, async (_server, baseUrl) => {
     // Invalid path param. Permissive mode returns mock + diagnostic headers.
@@ -595,7 +569,7 @@ Deno.test({
 // =============================================================================
 
 Deno.test(
-  { name: "Server: health endpoint returns stats", ...serverTestOpts },
+  "Server: health endpoint returns stats",
   async () => {
     await withServer({}, async (_server, baseUrl) => {
       const response = await fetch(`${baseUrl}/_x-steady/health`);
@@ -610,7 +584,6 @@ Deno.test(
 
 Deno.test({
   name: "Server: spec endpoint returns OpenAPI spec",
-  ...serverTestOpts,
 }, async () => {
   await withServer({}, async (_server, baseUrl) => {
     const response = await fetch(`${baseUrl}/_x-steady/spec`);
@@ -627,7 +600,7 @@ Deno.test({
 // =============================================================================
 
 Deno.test(
-  { name: "Server: returns JSON content-type", ...serverTestOpts },
+  "Server: returns JSON content-type",
   async () => {
     await withServer({}, async (_server, baseUrl) => {
       const response = await fetch(`${baseUrl}/users`);
@@ -642,7 +615,6 @@ Deno.test(
   {
     name:
       "Server: rejectOnSdkError=false returns mock with diagnostic headers for wrong Content-Type",
-    ...serverTestOpts,
   },
   async () => {
     await withServer({ rejectOnSdkError: false }, async (_server, baseUrl) => {
@@ -690,7 +662,7 @@ async function withArrayServer(
 }
 
 Deno.test(
-  { name: "Server: default array size is 1", ...serverTestOpts },
+  "Server: default array size is 1",
   async () => {
     await withArrayServer({}, async (_server, baseUrl) => {
       const response = await fetch(`${baseUrl}/items`);
@@ -704,7 +676,7 @@ Deno.test(
 );
 
 Deno.test(
-  { name: "Server: generator config sets array size", ...serverTestOpts },
+  "Server: generator config sets array size",
   async () => {
     await withArrayServer(
       { generator: { arrayMin: 5, arrayMax: 5 } },
@@ -723,7 +695,6 @@ Deno.test(
 Deno.test(
   {
     name: "Server: X-Steady-Array-Size header overrides config",
-    ...serverTestOpts,
   },
   async () => {
     await withArrayServer(
@@ -749,7 +720,6 @@ Deno.test(
 Deno.test(
   {
     name: "Server: X-Steady-Array-Size=0 returns empty array",
-    ...serverTestOpts,
   },
   async () => {
     await withArrayServer({}, async (_server, baseUrl) => {
@@ -766,7 +736,7 @@ Deno.test(
 );
 
 Deno.test(
-  { name: "Server: nested arrays also respect array size", ...serverTestOpts },
+  "Server: nested arrays also respect array size",
   async () => {
     await withArrayServer({}, async (_server, baseUrl) => {
       const response = await fetch(`${baseUrl}/nested`, {
@@ -791,7 +761,6 @@ Deno.test(
 Deno.test(
   {
     name: "Server: X-Steady-Seed provides deterministic results",
-    ...serverTestOpts,
   },
   async () => {
     await withArrayServer({}, async (_server, baseUrl) => {
@@ -812,6 +781,13 @@ Deno.test(
         JSON.stringify(data2),
         "Same seed should produce identical results",
       );
+
+      // and the results are those of the seed: another seed gives others.
+      const response3 = await fetch(`${baseUrl}/items`, {
+        headers: { "X-Steady-Array-Size": "3", "X-Steady-Seed": "43" },
+      });
+      const data3 = await response3.json();
+      assertNotEquals(JSON.stringify(data3), JSON.stringify(data1));
     });
   },
 );
@@ -819,7 +795,6 @@ Deno.test(
 Deno.test(
   {
     name: "Server: X-Steady-Seed=-1 enables random results",
-    ...serverTestOpts,
   },
   async () => {
     await withArrayServer({}, async (_server, baseUrl) => {
@@ -877,7 +852,6 @@ async function withQueryPathServer(
 
 Deno.test({
   name: "Server: matches path with query string when query param present",
-  ...serverTestOpts,
 }, async () => {
   await withQueryPathServer(async (_server, baseUrl) => {
     const response = await fetch(`${baseUrl}/files?beta=true`);
@@ -890,7 +864,6 @@ Deno.test({
 
 Deno.test({
   name: "Server: matches path without query string when query param absent",
-  ...serverTestOpts,
 }, async () => {
   await withQueryPathServer(async (_server, baseUrl) => {
     const response = await fetch(`${baseUrl}/files`);
@@ -903,7 +876,6 @@ Deno.test({
 
 Deno.test({
   name: "Server: matches parameterized path with query string",
-  ...serverTestOpts,
 }, async () => {
   await withQueryPathServer(async (_server, baseUrl) => {
     const response = await fetch(`${baseUrl}/models/abc?beta=true`);
@@ -916,7 +888,6 @@ Deno.test({
 
 Deno.test({
   name: "Server: matches parameterized path without query string",
-  ...serverTestOpts,
 }, async () => {
   await withQueryPathServer(async (_server, baseUrl) => {
     const response = await fetch(`${baseUrl}/models/abc`);
@@ -955,7 +926,6 @@ async function withSamePatternServer(
 
 Deno.test({
   name: "Server: matches DELETE on first of two same-pattern paths",
-  ...serverTestOpts,
 }, async () => {
   await withSamePatternServer(async (_server, baseUrl) => {
     const response = await fetch(`${baseUrl}/v1/admin/secrets/my-secret`, {
@@ -968,7 +938,6 @@ Deno.test({
 
 Deno.test({
   name: "Server: matches POST on second of two same-pattern paths",
-  ...serverTestOpts,
 }, async () => {
   await withSamePatternServer(async (_server, baseUrl) => {
     // This tests the bug: POST should match the second path definition
@@ -1015,7 +984,6 @@ async function withCursedQmarkServer(
 
 Deno.test({
   name: "Server: cursed spec - query param name with trailing question mark",
-  ...serverTestOpts,
 }, async () => {
   await withCursedQmarkServer(async (_server, baseUrl) => {
     // Param name is "active?", must be percent-encoded as active%3F in the URL
@@ -1030,7 +998,6 @@ Deno.test({
 
 Deno.test({
   name: "Server: cursed spec - query param enum value with question mark",
-  ...serverTestOpts,
 }, async () => {
   await withCursedQmarkServer(async (_server, baseUrl) => {
     // Enum value "maybe?": the ? is part of the value, percent-encoded
@@ -1046,7 +1013,6 @@ Deno.test({
 Deno.test({
   name:
     "Server: cursed spec - query param with bracket notation and question mark",
-  ...serverTestOpts,
 }, async () => {
   await withCursedQmarkServer(async (_server, baseUrl) => {
     // Param name "filter[is_valid?]": both brackets and ? need encoding
@@ -1061,33 +1027,54 @@ Deno.test({
 
 Deno.test({
   name: "Server: cursed spec - question mark param name sent unencoded",
-  ...serverTestOpts,
 }, async () => {
   await withCursedQmarkServer(async (_server, baseUrl) => {
-    // What if the client sends "active?" unencoded?
-    // URL becomes: /search?q=hello&active?=true
-    // Server parses: q=hello, active?=true (the ? is just a char in query string)
+    // After the first "?", a "?" is a character of the query (RFC 3986,
+    // section 3.4), so the key is "active?".
     const response = await fetch(
       `${baseUrl}/search?q=hello&active?=true`,
     );
-    // Whether this matches depends on how the server parses unencoded ? in query keys
-    // The key point: it should not crash
-    await response.json();
+    assertEquals(response.status, 200);
+    assertEquals(response.headers.get("X-Steady-Request-Valid"), "true");
+    await response.body?.cancel();
+
+    // The value is checked against the schema of "active?".
+    const invalid = await fetch(`${baseUrl}/search?q=hello&active?=maybe`);
+    assertEquals(invalid.status, 400);
+    const body = await invalid.json();
+    assertEquals(
+      body.steady.errors.map((e: { code: string; path: string }) => [
+        e.code,
+        e.path,
+      ]),
+      [["E3003", "query.active?"]],
+    );
   });
 });
 
 Deno.test({
   name: "Server: cursed spec - enum value with unencoded question mark",
-  ...serverTestOpts,
 }, async () => {
   await withCursedQmarkServer(async (_server, baseUrl) => {
-    // "maybe?" sent unencoded. The ? is inside the query value.
-    // /search?q=hello&confidence=maybe?
-    // Server parses: q=hello, confidence=maybe? (trailing ? is part of value)
+    // The "?" is part of the value: "maybe?" is in the enum.
     const response = await fetch(
       `${baseUrl}/search?q=hello&confidence=maybe?`,
     );
-    await response.json();
+    assertEquals(response.status, 200);
+    assertEquals(response.headers.get("X-Steady-Request-Valid"), "true");
+    await response.body?.cancel();
+
+    // Without it, "maybe" is not.
+    const invalid = await fetch(`${baseUrl}/search?q=hello&confidence=maybe`);
+    assertEquals(invalid.status, 400);
+    const body = await invalid.json();
+    assertEquals(
+      body.steady.errors.map((e: { code: string; path: string }) => [
+        e.code,
+        e.path,
+      ]),
+      [["E3016", "query.confidence"]],
+    );
   });
 });
 
@@ -1119,7 +1106,6 @@ async function withCursedClientServer(
 Deno.test({
   name:
     "Server: cursed client - double question mark does not match beta route",
-  ...serverTestOpts,
 }, async () => {
   await withCursedClientServer(async (_server, baseUrl) => {
     // Go SDK bug: ?beta=true?extra=1, second ? instead of &
@@ -1138,7 +1124,6 @@ Deno.test({
 
 Deno.test({
   name: "Server: cursed client - correct URL matches beta route (control test)",
-  ...serverTestOpts,
 }, async () => {
   await withCursedClientServer(async (_server, baseUrl) => {
     // Correct URL with &. Should match beta route.
@@ -1155,7 +1140,6 @@ Deno.test({
 
 Deno.test({
   name: "Server: cursed client - double question mark on parameterized path",
-  ...serverTestOpts,
 }, async () => {
   await withCursedClientServer(async (_server, baseUrl) => {
     // Go SDK: /models/{id}?beta=true + "?" + "foo=bar"
@@ -1174,7 +1158,6 @@ Deno.test({
 
 Deno.test({
   name: "Server: cursed client - triple question mark",
-  ...serverTestOpts,
 }, async () => {
   await withCursedClientServer(async (_server, baseUrl) => {
     const response = await fetch(
@@ -1196,7 +1179,6 @@ Deno.test({
 
 Deno.test({
   name: "Server: quiet mode suppresses per-request logging",
-  ...serverTestOpts,
 }, async () => {
   const { spec } = await parseSpecFromFile(TEST_SPEC_PATH);
   const server = new MockServer(spec, {

@@ -62,14 +62,12 @@ function diagnosticHeaders(response: Response): Record<string, string> {
 }
 
 const SPEC = "./tests/specs/multipart-test.yaml";
-const serverTestOpts = { sanitizeOps: false, sanitizeResources: false };
 
 // ── Bug 1: form array format not threaded ───────────────────────────
 
 Deno.test({
   name:
     "multipart: brackets format normalizes files[] to files for required property",
-  ...serverTestOpts,
   fn: async () => {
     await withServer(
       SPEC,
@@ -112,7 +110,6 @@ Deno.test({
 Deno.test({
   name:
     "multipart: string 'true' is coerced to boolean for type: boolean field",
-  ...serverTestOpts,
   fn: async () => {
     await withServer(SPEC, async (ctx) => {
       const form = new FormData();
@@ -145,7 +142,6 @@ Deno.test({
 
 Deno.test({
   name: "multipart: string '42' is coerced to integer for type: integer field",
-  ...serverTestOpts,
   fn: async () => {
     await withServer(SPEC, async (ctx) => {
       const form = new FormData();
@@ -178,7 +174,6 @@ Deno.test({
 Deno.test({
   name:
     "multipart: coercion works when spec has multipart/form-data but no application/json",
-  ...serverTestOpts,
   fn: async () => {
     await withServer(SPEC, async (ctx) => {
       // /items only has multipart/form-data, no application/json
@@ -213,7 +208,6 @@ Deno.test({
 Deno.test({
   name:
     "multipart: JSON-encoded object part with explicit encoding validates as object",
-  ...serverTestOpts,
   fn: async () => {
     await withServer(SPEC, async (ctx) => {
       const form = new FormData();
@@ -256,7 +250,6 @@ Deno.test({
 Deno.test({
   name:
     "multipart: implicit JSON encoding for object property without explicit encoding",
-  ...serverTestOpts,
   fn: async () => {
     await withServer(SPEC, async (ctx) => {
       const form = new FormData();
@@ -299,7 +292,6 @@ Deno.test({
 Deno.test({
   name:
     "multipart: malformed JSON in a JSON-typed part produces validation error, not crash",
-  ...serverTestOpts,
   fn: async () => {
     await withServer(SPEC, async (ctx) => {
       const form = new FormData();
@@ -333,7 +325,6 @@ Deno.test({
 Deno.test({
   name:
     "multipart: binary file with application/json type and format:binary schema stays as file",
-  ...serverTestOpts,
   fn: async () => {
     await withServer(SPEC, async (ctx) => {
       const form = new FormData();
@@ -378,7 +369,6 @@ Deno.test({
 Deno.test({
   name:
     "multipart: two JSON-array parts for the same key produce an array-of-arrays",
-  ...serverTestOpts,
   fn: async () => {
     // Regression guard. An earlier implementation merged multiple
     // JSON parts via `Array.isArray(existing)` and would concatenate
@@ -422,7 +412,6 @@ Deno.test({
 Deno.test({
   name:
     "multipart: nested object sent as dot-notation flat keys unflattens to object",
-  ...serverTestOpts,
   fn: async () => {
     // SDKs (e.g. Go) serialize nested object properties as flat
     // dot-notation keys rather than JSON-encoded parts. The schema
@@ -466,7 +455,6 @@ Deno.test({
 Deno.test({
   name:
     "multipart: nested object sent as JSON-encoded part validates as object",
-  ...serverTestOpts,
   fn: async () => {
     // Same spec as the flat-keys test, but this time the SDK sends
     // expires_after as a single JSON-encoded part. partContentTypes
@@ -513,7 +501,6 @@ Deno.test({
 Deno.test({
   name:
     "multipart: nested object sent as bracketed flat keys unflattens to object",
-  ...serverTestOpts,
   fn: async () => {
     // Rails/PHP-style brackets serialization: `expires_after[anchor]`.
     await withServer(
@@ -558,7 +545,6 @@ Deno.test({
 Deno.test({
   name:
     "multipart: type: string with encoding application/json keeps value as string",
-  ...serverTestOpts,
   fn: async () => {
     // When the schema says the field is a string but encoding says
     // the part's Content-Type is application/json, the value is a
@@ -593,7 +579,6 @@ Deno.test({
 
 Deno.test({
   name: "multipart: X-Steady-Form-Array-Format header overrides server config",
-  ...serverTestOpts,
   fn: async () => {
     // Server has no formArrayFormat configured (defaults to repeat).
     // The per-request header should override to brackets.

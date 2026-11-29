@@ -16,6 +16,8 @@ paths:
               properties:
                 name:
                   type: string
+                role:
+                  enum: [admin, member]
       responses:
         "201":
           description: Created

@@ -532,9 +532,7 @@ steady/
 deno task dev               # Dev server with watch
 deno task start             # Production server
 deno task test              # Run all tests
-deno task test:json-schema  # JSON Schema tests only
-deno task test:parser       # OpenAPI parser tests only
-deno task test:json-pointer # JSON Pointer tests only
+deno task test packages/json-schema/  # Tests of one directory or file
 deno task check             # Type check
 deno task lint              # Lint
 deno task fmt               # Format

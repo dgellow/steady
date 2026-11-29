@@ -130,8 +130,6 @@ Deno.test("load Datadog spec (8.4MB, 323 endpoints)", async () => {
 
 Deno.test({
   name: "valid request body → 200",
-  sanitizeOps: false,
-  sanitizeResources: false,
   fn: async () => {
     await withServer(BODY_SPEC, async (ctx) => {
       const response = await ctx.fetch("/users", {
@@ -151,8 +149,6 @@ Deno.test({
 
 Deno.test({
   name: "missing required field → mock response with diagnostics",
-  sanitizeOps: false,
-  sanitizeResources: false,
   fn: async (t) => {
     await withServer(BODY_SPEC, async (ctx) => {
       const response = await ctx.fetch("/users", {
@@ -169,8 +165,6 @@ Deno.test({
 
 Deno.test({
   name: "type mismatch in body → mock response with diagnostics",
-  sanitizeOps: false,
-  sanitizeResources: false,
   fn: async (t) => {
     await withServer(BODY_SPEC, async (ctx) => {
       const response = await ctx.fetch("/users", {
@@ -194,8 +188,6 @@ Deno.test({
 Deno.test({
   name:
     "POST with Content-Type: application/json but no body to bodyless endpoint → 200",
-  sanitizeOps: false,
-  sanitizeResources: false,
   fn: async () => {
     await withServer(BODY_SPEC, async (ctx) => {
       // SDKs commonly set Content-Type: application/json on all requests,
@@ -213,8 +205,6 @@ Deno.test({
 Deno.test({
   name:
     "DELETE with Content-Type: application/json but no body to bodyless endpoint → 200",
-  sanitizeOps: false,
-  sanitizeResources: false,
   fn: async () => {
     await withServer(BODY_SPEC, async (ctx) => {
       const response = await ctx.fetch("/users/123/deactivate", {
@@ -229,8 +219,6 @@ Deno.test({
 
 Deno.test({
   name: "POST with empty body to required-body endpoint → 400",
-  sanitizeOps: false,
-  sanitizeResources: false,
   fn: async () => {
     await withServer(BODY_SPEC, async (ctx) => {
       // This endpoint requires a body. Empty body should be rejected.
@@ -250,8 +238,6 @@ Deno.test({
 
 Deno.test({
   name: "valid integer path param → 200",
-  sanitizeOps: false,
-  sanitizeResources: false,
   fn: async () => {
     await withServer(BODY_SPEC, async (ctx) => {
       const response = await ctx.fetch("/users/123");
@@ -263,8 +249,6 @@ Deno.test({
 
 Deno.test({
   name: "invalid integer path param → mock response",
-  sanitizeOps: false,
-  sanitizeResources: false,
   fn: async () => {
     await withServer(BODY_SPEC, async (ctx) => {
       const response = await ctx.fetch("/users/not-a-number");
@@ -278,8 +262,6 @@ Deno.test({
 
 Deno.test({
   name: "complex nested schema validates under 500ms",
-  sanitizeOps: false,
-  sanitizeResources: false,
   fn: async () => {
     await withServer(DATADOG_SPEC, async (ctx) => {
       const start = performance.now();
@@ -295,8 +277,10 @@ Deno.test({
       });
       const duration = performance.now() - start;
 
-      assertExists(response);
-      await response.text();
+      assertEquals(response.status, 200);
+      assertEquals(response.headers.get("X-Steady-Request-Valid"), "true");
+      assertEquals(response.headers.get("X-Steady-Error-Count"), "0");
+      await response.body?.cancel();
       assertEquals(
         duration < 500,
         true,
@@ -312,8 +296,6 @@ const QUERY_METHOD_SPEC = "./tests/specs/test-query-method.yaml";
 
 Deno.test({
   name: "QUERY method with body → 200 with mock response",
-  sanitizeOps: false,
-  sanitizeResources: false,
   fn: async () => {
     await withServer(QUERY_METHOD_SPEC, async (ctx) => {
       const response = await ctx.fetch("/search", {
@@ -330,16 +312,19 @@ Deno.test({
 
 Deno.test({
   name: "QUERY method without body → diagnostics",
-  sanitizeOps: false,
-  sanitizeResources: false,
   fn: async () => {
     await withServer(QUERY_METHOD_SPEC, async (ctx) => {
       const response = await ctx.fetch("/search", {
         method: "QUERY",
       });
-      // Should still get a response (mock server is lenient by default)
-      assertExists(response);
-      await response.text();
+      // requestBody.required: true, so the missing body is the SDK's error.
+      assertEquals(response.status, 400);
+      assertEquals(response.headers.get("X-Steady-Request-Valid"), "false");
+      const body = await response.json();
+      assertEquals(
+        body.steady.errors.map((e: { code: string }) => e.code),
+        ["E3005"],
+      );
     });
   },
 });
@@ -350,8 +335,6 @@ const REDIRECT_SPEC = "./tests/specs/test-redirect.yaml";
 
 Deno.test({
   name: "303 response redirects to /_x-steady/redirected",
-  sanitizeOps: false,
-  sanitizeResources: false,
   fn: async () => {
     await withServer(REDIRECT_SPEC, async (ctx) => {
       const response = await ctx.fetch("/cards", {
@@ -363,14 +346,13 @@ Deno.test({
       assertEquals(response.status, 303);
       const location = response.headers.get("Location");
       assertEquals(location, "/_x-steady/redirected");
+      await response.body?.cancel();
     });
   },
 });
 
 Deno.test({
   name: "/_x-steady/redirected returns 200",
-  sanitizeOps: false,
-  sanitizeResources: false,
   fn: async () => {
     await withServer(REDIRECT_SPEC, async (ctx) => {
       const response = await ctx.fetch("/_x-steady/redirected");
@@ -383,8 +365,6 @@ Deno.test({
 
 Deno.test({
   name: "303 response uses Location example from spec",
-  sanitizeOps: false,
-  sanitizeResources: false,
   fn: async () => {
     await withServer(REDIRECT_SPEC, async (ctx) => {
       const response = await ctx.fetch("/cards-with-example", {
@@ -395,14 +375,13 @@ Deno.test({
       });
       assertEquals(response.status, 303);
       assertEquals(response.headers.get("Location"), "/cards/abc-123");
+      await response.body?.cancel();
     });
   },
 });
 
 Deno.test({
   name: "303 response uses Location default from schema",
-  sanitizeOps: false,
-  sanitizeResources: false,
   fn: async () => {
     await withServer(REDIRECT_SPEC, async (ctx) => {
       const response = await ctx.fetch("/cards-with-default", {
@@ -416,14 +395,13 @@ Deno.test({
         response.headers.get("Location"),
         "/cards/default-location",
       );
+      await response.body?.cancel();
     });
   },
 });
 
 Deno.test({
   name: "303 response resolves Location from header $ref",
-  sanitizeOps: false,
-  sanitizeResources: false,
   fn: async () => {
     await withServer(REDIRECT_SPEC, async (ctx) => {
       const response = await ctx.fetch("/cards-with-header-ref", {
@@ -437,14 +415,13 @@ Deno.test({
         response.headers.get("Location"),
         "/cards/from-header-ref",
       );
+      await response.body?.cancel();
     });
   },
 });
 
 Deno.test({
   name: "303 response resolves Location from schema $ref",
-  sanitizeOps: false,
-  sanitizeResources: false,
   fn: async () => {
     await withServer(REDIRECT_SPEC, async (ctx) => {
       const response = await ctx.fetch("/cards-with-schema-ref", {
@@ -458,6 +435,7 @@ Deno.test({
         response.headers.get("Location"),
         "/cards/from-schema-ref",
       );
+      await response.body?.cancel();
     });
   },
 });
@@ -468,8 +446,6 @@ const REF_EXAMPLE_SPEC = "./tests/specs/ref-example-spec.yaml";
 
 Deno.test({
   name: "response with $ref examples does not 500",
-  sanitizeOps: false,
-  sanitizeResources: false,
   fn: async () => {
     await withServer(REF_EXAMPLE_SPEC, async (ctx) => {
       const response = await ctx.fetch("/settings/cache_reserve", {
@@ -478,17 +454,15 @@ Deno.test({
         body: JSON.stringify({ value: "on" }),
       });
 
-      // Should not crash. 200 is fine, anything below 500 is acceptable.
-      assertEquals(response.status < 500, true, `Got ${response.status}`);
-      await response.body?.cancel();
+      assertEquals(response.status, 200);
+      assertEquals(response.headers.get("X-Steady-Request-Valid"), "true");
+      await response.json();
     });
   },
 });
 
 Deno.test({
   name: "diagnostics preserved when response generation fails",
-  sanitizeOps: false,
-  sanitizeResources: false,
   fn: async () => {
     await withServer(REF_EXAMPLE_SPEC, async (ctx) => {
       // Send wrong content-type. Even if response generation fails,
@@ -572,8 +546,6 @@ function sendViaNodeHttp(
 
 Deno.test({
   name: "GET request body is stripped by Deno.serve (cannot validate)",
-  sanitizeOps: false,
-  sanitizeResources: false,
   fn: async () => {
     await withServer(BODY_SPEC, async (ctx) => {
       // Deno.serve strips the body from GET requests before our handler
@@ -593,29 +565,12 @@ Deno.test({
   },
 });
 
-// ── HTTP server: query params ───────────────────────────────────────
-
-Deno.test({
-  name: "query parameter forwarded correctly",
-  sanitizeOps: false,
-  sanitizeResources: false,
-  fn: async () => {
-    await withServer(DATADOG_SPEC, async (ctx) => {
-      const response = await ctx.fetch("/api/v1/hosts?filter=hostname:example");
-      assertExists(response);
-      await response.text();
-    });
-  },
-});
-
 // ── Response content type: octet-stream ─────────────────────────────
 
 const OCTET_SPEC = "./tests/specs/octet-stream.yaml";
 
 Deno.test({
   name: "octet-stream response is not JSON-quoted",
-  sanitizeOps: false,
-  sanitizeResources: false,
   fn: async () => {
     await withServer(OCTET_SPEC, async (ctx) => {
       const response = await ctx.fetch("/download");
@@ -637,8 +592,6 @@ Deno.test({
 
 Deno.test({
   name: "text/plain response is not JSON-quoted",
-  sanitizeOps: false,
-  sanitizeResources: false,
   fn: async () => {
     await withServer(OCTET_SPEC, async (ctx) => {
       const response = await ctx.fetch("/text");
@@ -656,8 +609,6 @@ Deno.test({
 Deno.test({
   name:
     "empty response schema (application/json) returns valid JSON {}, not empty body",
-  sanitizeOps: false,
-  sanitizeResources: false,
   fn: async () => {
     // Per JSON Schema semantics, `schema: {}` permits any instance.
     // The generator has no shape to infer and returns null, but the
@@ -687,8 +638,6 @@ const NEGOTIATION_SPEC = "./tests/specs/content-negotiation.yaml";
 
 Deno.test({
   name: "Accept weights select the response content type",
-  sanitizeOps: false,
-  sanitizeResources: false,
   fn: async (t) => {
     await withServer(NEGOTIATION_SPEC, async (ctx) => {
       const cases: Array<[accept: string, expected: string]> = [
@@ -728,8 +677,6 @@ Deno.test({
 
 Deno.test({
   name: "Accept weights outside the qvalue grammar do not reject the request",
-  sanitizeOps: false,
-  sanitizeResources: false,
   fn: async () => {
     await withServer("./tests/specs/test-api.yaml", async (ctx) => {
       // Java's HttpURLConnection default. The wildcard still means "anything",
@@ -760,8 +707,6 @@ Deno.test({
 
 Deno.test({
   name: "request Content-Type matches a subtype wildcard content key",
-  sanitizeOps: false,
-  sanitizeResources: false,
   fn: async () => {
     await withServer(NEGOTIATION_SPEC, async (ctx) => {
       const ok = await ctx.fetch("/upload", {
