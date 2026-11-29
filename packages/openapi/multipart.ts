@@ -122,9 +122,11 @@ export function resolvePartContentTypes(
  * boolean schema (effectively "any").
  */
 function implicitEssence(
-  propSchema: Schema | ReferenceObject | undefined,
+  propSchema: Schema | boolean | ReferenceObject | undefined,
   registry: SchemaRegistry,
 ): MediaTypeEssence | null {
+  // A boolean schema says nothing about the value's type.
+  if (typeof propSchema === "boolean") return null;
   const resolved = dereference(propSchema, registry);
   if (!resolved) return null;
 

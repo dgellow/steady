@@ -12,9 +12,11 @@ JSON Schema 2020-12 processor for OpenAPI validation.
   `patternProperties`) and conditional schemas (`if`/`then`/`else`,
   `dependentSchemas`). See `REGEX_KEYWORDS` and `CONDITIONAL_KEYWORDS` in
   `tree-validator.ts`.
-- Not validated yet: `dependentRequired`, `contains`, `minContains`,
-  `maxContains`, `propertyNames`, `unevaluatedProperties`, `unevaluatedItems`,
-  `$dynamicRef`, remote `$ref`.
+- Where a keyword that is not evaluated applies, `unevaluatedProperties` and
+  `unevaluatedItems` count every property and item as evaluated (`Evaluation` in
+  `tree-validator.ts`).
+- Not validated yet: `$dynamicRef`. A `$ref` to another document is not
+  followed: Steady reads one document.
 
 ## Dependencies
 

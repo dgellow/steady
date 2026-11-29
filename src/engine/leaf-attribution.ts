@@ -47,7 +47,10 @@ export function attributeLeafCode(
     }
 
     // ── required ─────────────────────────────────────────────────────
+    // A property dependentRequired requires is as required as one in
+    // required, once the property that requires it is present.
     case "required":
+    case "dependentRequired":
       return requiredCodeForLocation(location);
 
     // ── additionalProperties ─────────────────────────────────────────
@@ -56,6 +59,10 @@ export function attributeLeafCode(
         return "E3009";
       }
       return "E5003";
+    // The 2020-12 way to close an object: it also sees the properties of
+    // allOf members, $ref targets and matching variants.
+    case "unevaluatedProperties":
+      return "E3009";
 
     // ── enum / const ─────────────────────────────────────────────────
     // Spec silent
@@ -82,14 +89,21 @@ export function attributeLeafCode(
     case "exclusiveMinimum":
     case "exclusiveMaximum":
       return "E4004";
+    // How many items an array has, of any kind or of one kind.
     case "minItems":
     case "maxItems":
+    case "items":
+    case "contains":
+    case "minContains":
+    case "maxContains":
       return "E4005";
     case "multipleOf":
       return "E4007";
     case "minProperties":
     case "maxProperties":
     case "uniqueItems":
+    case "propertyNames":
+    case "unevaluatedItems":
       return "E4002";
 
     default:
@@ -154,6 +168,7 @@ function buildMessage(node: LeafNode, fallback: string): string {
         ? `Expected constant value ${JSON.stringify(node.expected)}`
         : fallback;
     case "additionalProperties":
+    case "unevaluatedProperties":
       return node.field ? `Unknown property: ${node.field}` : fallback;
     default:
       return fallback;
@@ -208,15 +223,17 @@ function buildDisplay(
         }],
       };
     }
-    case "additionalProperties": {
-      if (schema.additionalProperties === false) {
-        const text = "additionalProperties: false";
+    case "additionalProperties":
+    case "unevaluatedProperties": {
+      if (schema[node.keyword] === false) {
+        const keyword = `${node.keyword}: `;
+        const text = `${keyword}false`;
         return {
           context: [{
             text,
             highlight: {
-              start: "additionalProperties: ".length,
-              end: "additionalProperties: false".length,
+              start: keyword.length,
+              end: text.length,
               label: node.field
                 ? `Unknown property '${node.field}' not allowed`
                 : "No additional properties allowed",
@@ -395,6 +412,10 @@ function classifyE4002(node: LeafNode): string {
       return `Object property count violation at ${pathStr}`;
     case "uniqueItems":
       return `Unique items constraint violation at ${pathStr}`;
+    case "propertyNames":
+      return `Property name constraint violation at ${pathStr}`;
+    case "unevaluatedItems":
+      return `Array items no schema evaluates at ${pathStr}`;
     case "depth":
       return `Value nested too deeply to validate at ${pathStr}`;
     default:
@@ -427,12 +448,35 @@ function describeConstraint(
       }
       return undefined;
     }
+    case "dependentRequired":
+      return node.field && node.dependsOn
+        ? `Field '${node.field}' is required when '${node.dependsOn}' is present (dependentRequired)`
+        : undefined;
     case "additionalProperties": {
       if (schema.additionalProperties === false) {
         return "Schema sets additionalProperties: false";
       }
       return "Schema does not declare additionalProperties";
     }
+    case "unevaluatedProperties":
+      return "Schema sets unevaluatedProperties: false, and no schema applied to the object declares this property";
+    case "items":
+      return `Schema allows at most ${
+        String(node.expected)
+      } items (items: false)`;
+    case "contains":
+    case "minContains":
+      return `Schema requires at least ${
+        String(node.expected)
+      } items that match contains`;
+    case "maxContains":
+      return `Schema allows at most ${
+        String(node.expected)
+      } items that match contains`;
+    case "unevaluatedItems":
+      return "Schema sets unevaluatedItems: false";
+    case "propertyNames":
+      return "Schema constrains property names (propertyNames)";
     case "enum":
       return schema.enum
         ? `Allowed values: ${JSON.stringify(schema.enum)}`
@@ -520,19 +564,35 @@ function describeViolation(
       }
       return undefined;
     }
-    case "required": {
+    case "required":
+    case "dependentRequired": {
       if (node.field) {
         const location = node.path[0] ?? "body";
         return `Request ${location} did not include '${node.field}'`;
       }
       return undefined;
     }
-    case "additionalProperties": {
+    case "additionalProperties":
+    case "unevaluatedProperties": {
       if (node.field) {
         return `Request included unknown property '${node.field}'`;
       }
       return undefined;
     }
+    case "contains":
+    case "minContains":
+    case "maxContains":
+      return node.actual !== undefined
+        ? `Request array has ${String(node.actual)} matching items`
+        : undefined;
+    case "propertyNames":
+      return node.actual !== undefined
+        ? `Request sent property name ${JSON.stringify(node.actual)}`
+        : undefined;
+    case "unevaluatedItems":
+      return Array.isArray(node.actual)
+        ? `Request array has items at ${node.actual.join(", ")}`
+        : undefined;
     case "enum":
     case "const":
     case "format":
@@ -555,6 +615,7 @@ function describeViolation(
         : undefined;
     case "minItems":
     case "maxItems":
+    case "items":
       return node.actual !== undefined
         ? `Request array has ${node.actual} items`
         : undefined;

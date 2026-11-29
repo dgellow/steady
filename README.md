@@ -403,12 +403,20 @@ failing case are recorded in
 - String: `minLength`, `maxLength`, `format`
 - Number: `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`,
   `multipleOf`
-- Array: `items`, `prefixItems`, `minItems`, `maxItems`, `uniqueItems`
-- Object: `properties`, `required`, `additionalProperties`, `minProperties`,
-  `maxProperties`
+- Array: `items`, `prefixItems`, `minItems`, `maxItems`, `uniqueItems`,
+  `contains`, `minContains`, `maxContains`, `unevaluatedItems`
+- Object: `properties`, `required`, `dependentRequired`, `additionalProperties`,
+  `unevaluatedProperties`, `propertyNames`, `minProperties`, `maxProperties`
 - Composition: `allOf`, `anyOf`, `oneOf`, `not`
-- References: `$ref`, `$defs`, `$anchor`
+- References: `$ref`, `$defs`, `$anchor`, `$id`
 - `const`, `enum`, `default`
+
+A property that `unevaluatedProperties: false` does not allow is reported like
+one that `additionalProperties: false` does not allow (E3009). A property that
+`dependentRequired` requires is reported like a missing required property
+(E3007). How many items match `contains`, the items after `items: false`, the
+items `unevaluatedItems: false` does not allow and property names are content
+notes (E4005, E4002): the request is served.
 
 **Not evaluated, by design.** Steady reads these keywords and never applies
 them. A spec that uses them gets one note at startup (E1024):
@@ -420,14 +428,18 @@ them. A spec that uses them gets one note at startup (E1024):
   additional-property errors.
 - Conditional schemas: `if`/`then`/`else`, `dependentSchemas`.
 
-**Not validated yet.** Data that violates these keywords is accepted:
+Any property or item may be evaluated by one of these keywords. Where one of
+them applies, `unevaluatedProperties` and `unevaluatedItems` therefore count
+every property and item as evaluated, and reject none.
 
-- `dependentRequired`
-- `contains`, `minContains`, `maxContains`
-- `propertyNames`
-- `unevaluatedProperties`, `unevaluatedItems`
+**Not validated yet.** Data that violates these keywords is accepted, and
+`unevaluated*` count every property and item as evaluated where they apply:
+
 - `$dynamicRef` / `$dynamicAnchor`
-- External `$ref` (http://, file://)
+
+**References to another document.** Steady reads one document. A `$ref` to
+another file or URL stops startup (E1004); bundle the spec into one document
+first.
 
 ## Diagnostics
 

@@ -109,7 +109,7 @@ function resolveType(
  */
 export function effectiveProperties(
   schema: Schema | boolean,
-): Record<string, Schema> | null {
+): Record<string, Schema | boolean> | null {
   if (typeof schema === "boolean") return null;
   return collectProperties(schema, 0);
 }
@@ -117,10 +117,10 @@ export function effectiveProperties(
 function collectProperties(
   schema: Schema,
   depth: number,
-): Record<string, Schema> | null {
+): Record<string, Schema | boolean> | null {
   if (depth > MAX_COMPOSITION_DEPTH) return null;
 
-  let merged: Record<string, Schema> | null = null;
+  let merged: Record<string, Schema | boolean> | null = null;
 
   // Direct properties
   if (schema.properties) {
@@ -173,8 +173,11 @@ function resolveItems(
 
   // Direct items
   if (schema.items !== undefined) {
-    // items can be Schema | Schema[]; for coercion we only handle single schema
-    if (Array.isArray(schema.items)) return null;
+    // An array of schemas (earlier drafts) or a boolean schema says nothing
+    // about the type of an item.
+    if (Array.isArray(schema.items) || typeof schema.items === "boolean") {
+      return null;
+    }
     return schema.items;
   }
 

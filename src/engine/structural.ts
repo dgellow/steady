@@ -7,7 +7,8 @@
  * This is a function, not a table. Some keywords depend on schema context:
  * - `format` is structural for encoding formats (binary, byte), content for
  *   value-validation formats (email, uri, etc.)
- * - `additionalProperties` is structural when explicitly false
+ * - `additionalProperties` and `unevaluatedProperties` are structural when
+ *   explicitly false
  *
  * Structural match is independent of attribution. An E5001 (null for
  * non-nullable, ambiguous) has keyword `type` → structural. An E4001 (email
@@ -26,6 +27,7 @@ export const STRUCTURAL_FORMATS: ReadonlySet<string> = new Set([
 const ALWAYS_STRUCTURAL: ReadonlySet<string> = new Set([
   "type",
   "required",
+  "dependentRequired",
   "enum",
   "const",
 ]);
@@ -45,6 +47,12 @@ const ALWAYS_CONTENT: ReadonlySet<string> = new Set([
   "minProperties",
   "maxProperties",
   "uniqueItems",
+  "items",
+  "contains",
+  "minContains",
+  "maxContains",
+  "unevaluatedItems",
+  "propertyNames",
 ]);
 
 /**
@@ -71,6 +79,9 @@ export function isStructural(keyword: string, schema: Schema): boolean {
 
   if (keyword === "additionalProperties") {
     return schema.additionalProperties === false;
+  }
+  if (keyword === "unevaluatedProperties") {
+    return schema.unevaluatedProperties === false;
   }
 
   // Unknown keyword. Conservative default: not structural
