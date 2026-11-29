@@ -41,6 +41,7 @@ export {
   type Discriminator,
   type ResolveReference,
 } from "./discriminator.ts";
+export { writeXmlDocument, type XmlResolve, xmlRootName } from "./xml.ts";
 export {
   isInterimStatus,
   isNullBodyStatus,

@@ -82,6 +82,12 @@ export function isYamlMediaType(essence: MediaTypeEssence): boolean {
     essence.endsWith("+yaml");
 }
 
+/** XML: application/xml, text/xml, and the +xml suffix (RFC 7303). */
+export function isXmlMediaType(essence: MediaTypeEssence): boolean {
+  return essence === "application/xml" || essence === "text/xml" ||
+    essence.endsWith("+xml");
+}
+
 /** Type guard for wildcard media type. */
 export function isWildcard(
   essence: MediaTypeEssence,

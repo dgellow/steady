@@ -27,6 +27,8 @@ import {
   type ReferenceResolution,
   resolveReference,
   selectResponse,
+  type XmlResolve,
+  xmlRootName,
 } from "@steady/openapi";
 import {
   formatFragmentPointer,
@@ -45,7 +47,11 @@ import {
 } from "@steady/json-schema";
 import type { Diagnostic, DiagnosticDisplay } from "../diagnostic.ts";
 import { type ECode, getCode, hasCode } from "../codes/registry.ts";
-import { getMediaType, isStreamingMediaType } from "../media-type.ts";
+import {
+  getMediaType,
+  isStreamingMediaType,
+  isXmlMediaType,
+} from "../media-type.ts";
 import { writesStructured } from "../body-writer.ts";
 import type { PipelineTimer } from "../timing.ts";
 import { HTTP_METHODS, type HttpMethod } from "../types.ts";
@@ -456,6 +462,12 @@ function checkUnwritableBodies(
   paths: PathsReading,
 ): Diagnostic[] {
   const byType = new Map<string, { count: number; first: FragmentPointer }>();
+  const resolveXml: XmlResolve = (ref) => {
+    const target = resolveReference(spec, ref);
+    return target.found
+      ? { value: target.value, path: target.path }
+      : undefined;
+  };
   for (const located of operationsOf(paths)) {
     const responses = located.operation.responses ?? {};
     const selected = selectResponse(responses);
@@ -467,6 +479,11 @@ function checkUnwritableBodies(
       if (essence === null || writesStructured(essence)) continue;
       if (isStreamingMediaType(essence) || !isObject(mediaType)) continue;
       if (!declaresStructuredBody(spec, mediaType)) continue;
+      // XML is written when the schema names the root element.
+      if (
+        isXmlMediaType(essence) &&
+        xmlRootName(mediaType.schema, resolveXml) !== undefined
+      ) continue;
       const entry = byType.get(essence);
       if (entry) entry.count++;
       else {

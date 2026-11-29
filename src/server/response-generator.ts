@@ -13,7 +13,7 @@ import type {
   Schema,
   SchemaRegistry,
 } from "@steady/json-schema";
-import { isPlainObject } from "@steady/json-pointer";
+import { isPlainObject, parseFragmentPointer } from "@steady/json-pointer";
 import type { Logger } from "../logging/logger.ts";
 import type { Diagnostic } from "../diagnostic.ts";
 import type { DiagnosticCollector } from "../diagnostics/collector.ts";
@@ -84,6 +84,8 @@ export function generateResponseFromObject(
   const { status } = selected;
   const nullBody = isNullBodyStatus(status);
   let body: unknown = null;
+  /** The schema of the media type the body is sent as. */
+  let mediaTypeSchema: unknown = undefined;
   let contentType: string | null = null;
   let minimal = false;
   let nullBodyStripped = false;
@@ -179,6 +181,7 @@ export function generateResponseFromObject(
       : Object.values(responseObj.content)[0];
 
     if (mediaType) {
+      mediaTypeSchema = mediaType.schema;
       contentType = responseContentType ?? selectedContentType ??
         "application/json";
 
@@ -279,7 +282,15 @@ export function generateResponseFromObject(
   if (body !== null) {
     const essence = contentType ? getMediaType(contentType) : null;
     try {
-      const written = writeBody(body, essence);
+      const written = writeBody(body, essence, {
+        schema: mediaTypeSchema,
+        resolve: (ref) => {
+          const target = registry.resolveRef(ref);
+          return target === undefined
+            ? undefined
+            : { value: target.raw, path: parseFragmentPointer(target.pointer) };
+        },
+      });
       bodyString = written.text;
       serializedAsJson = written.asJson;
     } catch (error) {
