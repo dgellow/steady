@@ -430,29 +430,3 @@ function formatSchemaStreamItem(
   }
   return json + "\n";
 }
-
-/**
- * Parse streaming options from request headers
- */
-export function parseStreamingOptions(req: Request): StreamingOptions {
-  const countHeader = req.headers.get("X-Steady-Stream-Count");
-  const intervalHeader = req.headers.get("X-Steady-Stream-Interval-Ms");
-
-  const options: StreamingOptions = {};
-
-  if (countHeader) {
-    const count = parseInt(countHeader, 10);
-    if (!isNaN(count) && count > 0 && count <= 1000) {
-      options.count = count;
-    }
-  }
-
-  if (intervalHeader) {
-    const interval = parseInt(intervalHeader, 10);
-    if (!isNaN(interval) && interval >= 0 && interval <= 10000) {
-      options.interval = interval;
-    }
-  }
-
-  return options;
-}

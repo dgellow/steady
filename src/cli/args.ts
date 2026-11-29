@@ -12,6 +12,7 @@ import { parseArgs } from "@std/cli/parse-args";
 import { closestString } from "@std/text/closest-string";
 import { levenshteinDistance } from "@std/text/levenshtein-distance";
 import type { LogLevel } from "../logging/mod.ts";
+import { type Bounds, readInteger, SETTING_BOUNDS } from "../settings.ts";
 import {
   isValidArrayFormat,
   isValidObjectFormat,
@@ -195,7 +196,7 @@ export function readCommandLine(
     errors,
   );
 
-  const port = integer("--port", args.port, { min: 0, max: 65535 }, errors);
+  const port = integer("--port", args.port, SETTING_BOUNDS.port, errors);
   const host = args.host;
   if (host !== undefined && host === "") {
     errors.push("--host needs a value: a host name or address");
@@ -203,19 +204,19 @@ export function readCommandLine(
   const arraySize = integer(
     "--generator-array-size",
     args["generator-array-size"],
-    { min: 0 },
+    SETTING_BOUNDS.arraySize,
     errors,
   );
   const arrayMin = integer(
     "--generator-array-min",
     args["generator-array-min"],
-    { min: 0 },
+    SETTING_BOUNDS.arraySize,
     errors,
   );
   const arrayMax = integer(
     "--generator-array-max",
     args["generator-array-max"],
-    { min: 0 },
+    SETTING_BOUNDS.arraySize,
     errors,
   );
   if (
@@ -228,19 +229,19 @@ export function readCommandLine(
   const seed = integer(
     "--generator-seed",
     args["generator-seed"],
-    {},
+    SETTING_BOUNDS.seed,
     errors,
   );
   const streamCount = integer(
     "--stream-count",
     args["stream-count"],
-    { min: 1, max: 1000 },
+    SETTING_BOUNDS.streamCount,
     errors,
   );
   const streamInterval = integer(
     "--stream-interval",
     args["stream-interval"],
-    { min: 0, max: 10000 },
+    SETTING_BOUNDS.streamInterval,
     errors,
   );
 
@@ -331,22 +332,7 @@ function format<T extends string>(
   return undefined;
 }
 
-/** Bounds of an integer flag; absent means unbounded on that side. */
-interface Bounds {
-  min?: number;
-  max?: number;
-}
-
-function describeBounds({ min, max }: Bounds): string {
-  if (min !== undefined && max !== undefined) {
-    return `an integer from ${min} to ${max}`;
-  }
-  if (min === 0) return "a non-negative integer";
-  if (min !== undefined) return `an integer of at least ${min}`;
-  return "an integer";
-}
-
-/** An integer within `bounds`, written in decimal and nothing else. */
+/** An integer flag's value, within `bounds`. */
 function integer(
   flag: string,
   value: string | undefined,
@@ -354,18 +340,12 @@ function integer(
   errors: string[],
 ): number | undefined {
   if (value === undefined) return undefined;
-  const n = /^-?\d+$/.test(value) ? Number(value) : NaN;
-  const { min = Number.MIN_SAFE_INTEGER, max = Number.MAX_SAFE_INTEGER } =
-    bounds;
-  if (!Number.isSafeInteger(n) || n < min || n > max) {
-    errors.push(
-      value === ""
-        ? `${flag} needs a value: ${describeBounds(bounds)}`
-        : `Invalid ${flag}: ${JSON.stringify(value)}. Expected ${
-          describeBounds(bounds)
-        }`,
-    );
-    return undefined;
-  }
-  return n;
+  const read = readInteger(value, bounds);
+  if (read.ok) return read.value;
+  errors.push(
+    value === ""
+      ? `${flag} needs a value: ${read.expected}`
+      : `Invalid ${flag}: ${JSON.stringify(value)}. Expected ${read.expected}`,
+  );
+  return undefined;
 }

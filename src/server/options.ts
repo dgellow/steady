@@ -1,7 +1,7 @@
 import type { ServerConfig } from "../types.ts";
-import { HEADERS } from "../types.ts";
 import type { GenerateOptions } from "@steady/json-schema";
-import { parseStreamingOptions, type StreamingOptions } from "../streaming.ts";
+import type { StreamingOptions } from "../streaming.ts";
+import type { RequestOverrides } from "./overrides.ts";
 
 /**
  * Default seed for deterministic generation.
@@ -11,99 +11,43 @@ export const DEFAULT_SEED = 123456789;
 
 /**
  * Whether to reject requests that have SDK issues (E3xxx diagnostics).
- * X-Steady-Reject-On-Error header overrides the server default.
+ * X-Steady-Reject-On-Error overrides the server default.
  */
 export function getRejectOnSdkError(
-  req: Request,
+  overrides: RequestOverrides,
   config: ServerConfig,
 ): boolean {
-  const headerValue = req.headers.get(HEADERS.REJECT_ON_ERROR);
-  if (headerValue === "true") return true;
-  if (headerValue === "false") return false;
-  return config.rejectOnSdkError ?? true;
+  return overrides.rejectOnSdkError ?? config.rejectOnSdkError ?? true;
 }
 
 /**
- * Get effective generator options for a request.
- * Headers override config defaults.
+ * Generator options for a request: the request's overrides, else the
+ * server's configuration. A seed of -1 asks for a random one.
  */
 export function getEffectiveGeneratorOptions(
-  req: Request,
+  overrides: RequestOverrides,
   config: ServerConfig,
 ): GenerateOptions {
   const genConfig = config.generator ?? {};
-
-  // Parse headers (headers override config)
-  const headerArraySize = req.headers.get(HEADERS.ARRAY_SIZE);
-  const headerArrayMin = req.headers.get(HEADERS.ARRAY_MIN);
-  const headerArrayMax = req.headers.get(HEADERS.ARRAY_MAX);
-  const headerSeed = req.headers.get(HEADERS.SEED);
-
-  // If array-size header is set, it overrides both min and max
-  let arrayMin: number | undefined;
-  let arrayMax: number | undefined;
-
-  if (headerArraySize) {
-    const size = parseInt(headerArraySize, 10);
-    if (!isNaN(size)) {
-      arrayMin = size;
-      arrayMax = size;
-    }
-  } else {
-    if (headerArrayMin) {
-      const min = parseInt(headerArrayMin, 10);
-      if (!isNaN(min)) arrayMin = min;
-    }
-    if (headerArrayMax) {
-      const max = parseInt(headerArrayMax, 10);
-      if (!isNaN(max)) arrayMax = max;
-    }
-  }
-
-  // Merge: header > config > default
-  const finalArrayMin = arrayMin ?? genConfig.arrayMin;
-  const finalArrayMax = arrayMax ?? genConfig.arrayMax;
-
-  // Seed: header > config > default (deterministic)
-  // Special value -1 means "use random seed"
-  let seed: number;
-  if (headerSeed) {
-    const parsedSeed = parseInt(headerSeed, 10);
-    if (isNaN(parsedSeed)) {
-      seed = DEFAULT_SEED;
-    } else if (parsedSeed === -1) {
-      seed = Math.random() * 1000000;
-    } else {
-      seed = parsedSeed;
-    }
-  } else {
-    const configSeed = genConfig.seed ?? DEFAULT_SEED;
-    seed = configSeed === -1 ? Math.random() * 1000000 : configSeed;
-  }
-
+  const seed = overrides.seed ?? genConfig.seed ?? DEFAULT_SEED;
   return {
-    arrayMin: finalArrayMin,
-    arrayMax: finalArrayMax,
-    seed,
+    arrayMin: overrides.arrayMin ?? genConfig.arrayMin,
+    arrayMax: overrides.arrayMax ?? genConfig.arrayMax,
+    seed: seed === -1 ? Math.random() * 1000000 : seed,
   };
 }
 
 /**
- * Get effective streaming options by merging header overrides with config defaults.
- * Priority: header > config > default
+ * Streaming options for a request: the request's overrides, else the
+ * server's configuration.
  */
 export function getEffectiveStreamingOptions(
-  req: Request,
+  overrides: RequestOverrides,
   config: ServerConfig,
 ): StreamingOptions {
   const streamConfig = config.streaming ?? {};
-
-  // Parse headers (headers override config)
-  const headerOptions = parseStreamingOptions(req);
-
-  // Merge: header > config > default
   return {
-    count: headerOptions.count ?? streamConfig.count,
-    interval: headerOptions.interval ?? streamConfig.interval,
+    count: overrides.streamCount ?? streamConfig.count,
+    interval: overrides.streamInterval ?? streamConfig.interval,
   };
 }

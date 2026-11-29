@@ -12,7 +12,6 @@ import {
   isSSEEventSequence,
   isStreamingContentType,
   parseNDJSONExample,
-  parseStreamingOptions,
 } from "./streaming.ts";
 import { SchemaRegistry } from "@steady/json-schema";
 
@@ -80,46 +79,6 @@ Deno.test("getStreamFormat: returns sse for SSE type", () => {
 Deno.test("getStreamFormat: returns null for non-streaming types", () => {
   assertEquals(getStreamFormat("application/json"), null);
   assertEquals(getStreamFormat("text/plain"), null);
-});
-
-Deno.test("parseStreamingOptions: parses count header", () => {
-  const req = new Request("http://localhost/test", {
-    headers: { "X-Steady-Stream-Count": "10" },
-  });
-  const options = parseStreamingOptions(req);
-  assertEquals(options.count, 10);
-});
-
-Deno.test("parseStreamingOptions: parses interval header", () => {
-  const req = new Request("http://localhost/test", {
-    headers: { "X-Steady-Stream-Interval-Ms": "200" },
-  });
-  const options = parseStreamingOptions(req);
-  assertEquals(options.interval, 200);
-});
-
-Deno.test("parseStreamingOptions: ignores invalid count", () => {
-  const req = new Request("http://localhost/test", {
-    headers: { "X-Steady-Stream-Count": "abc" },
-  });
-  const options = parseStreamingOptions(req);
-  assertEquals(options.count, undefined);
-});
-
-Deno.test("parseStreamingOptions: rejects count over 1000", () => {
-  const req = new Request("http://localhost/test", {
-    headers: { "X-Steady-Stream-Count": "5000" },
-  });
-  const options = parseStreamingOptions(req);
-  assertEquals(options.count, undefined);
-});
-
-Deno.test("parseStreamingOptions: rejects negative interval", () => {
-  const req = new Request("http://localhost/test", {
-    headers: { "X-Steady-Stream-Interval-Ms": "-100" },
-  });
-  const options = parseStreamingOptions(req);
-  assertEquals(options.interval, undefined);
 });
 
 Deno.test("createStreamingResponse: NDJSON from a schema: each line is an item and nothing else", async () => {
