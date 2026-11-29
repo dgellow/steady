@@ -76,19 +76,29 @@ const EXPLANATIONS: Record<ECode, Explanation> = {
   },
 
   E1004: {
-    description: "A $ref points to a path that doesn't exist in the spec.\n" +
+    description:
+      "A $ref does not lead to anything Steady can read: it points\n" +
+      "to a path that doesn't exist in the spec, it is not a valid JSON\n" +
+      "Pointer, or it points into another document (a file or a URL).\n" +
       "Steady cannot resolve the reference and cannot serve endpoints\n" +
       "that depend on it.",
     reasoning:
       "This is a spec issue. The reference target is missing. This is\n" +
       "fatal because Steady needs the referenced schema to validate\n" +
-      "requests and generate responses.",
+      "requests and generate responses. Steady reads one document and\n" +
+      "does not load the files or URLs a spec refers to, so a reference\n" +
+      "into another document cannot be resolved either.",
     example: "  schema:\n" +
       '    $ref: "#/components/schemas/UserResponse"\n' +
-      "  # but UserResponse doesn't exist in components/schemas",
+      "  # but UserResponse doesn't exist in components/schemas\n" +
+      "  schema:\n" +
+      '    $ref: "./schemas/user.yaml"\n' +
+      "  # another document, which Steady does not load",
     fix: "Check the $ref path for typos. Common mistakes: wrong casing\n" +
       "(userResponse vs UserResponse), wrong nesting level, or a schema\n" +
-      "that was renamed but the reference wasn't updated.",
+      "that was renamed but the reference wasn't updated. If the spec is\n" +
+      "split over several files, bundle it into one file (for example\n" +
+      "with `redocly bundle`) and load that.",
     seeAlso: ["E1005"],
   },
 
