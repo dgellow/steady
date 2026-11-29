@@ -309,7 +309,7 @@ Deno.test("an unknown flag stops the CLI before the server starts", async () => 
   const result = await runCli(["--reject-on-sdk-eror=false", "spec.yaml"], {
     NO_COLOR: "1",
   });
-  assertEquals(result.code, 1);
+  assertEquals(result.code, 2);
   assertEquals(
     result.stderr.trim(),
     "ERROR: Unknown option --reject-on-sdk-eror. Did you mean --reject-on-sdk-error?",
@@ -354,4 +354,142 @@ Deno.test("--help and the README name exactly the flags the CLI accepts", async 
       `${where} does not name flags the CLI accepts`,
     );
   }
+});
+
+// ── Exit codes ──────────────────────────────────────────────────────
+
+const ONLY_404 = JSON.stringify({
+  openapi: "3.1.0",
+  info: { title: "Only 404", version: "1.0.0" },
+  paths: {
+    "/gone": {
+      get: { responses: { "404": { description: "Not here" } } },
+    },
+  },
+});
+
+Deno.test("validate: an error-severity diagnostic exits with 1", async () => {
+  await withTempSpec(ONLY_404, async (path) => {
+    const result = await runCli(["validate", path]);
+    assert(result.stderr.includes("E1019"), result.stderr);
+    assertEquals(result.code, 1);
+  });
+});
+
+Deno.test("validate: a warning exits with 0, and with 1 under --fail-on-warnings", async () => {
+  const spec = JSON.stringify({
+    openapi: "3.1.0",
+    info: { title: "Warning", version: "1.0.0" },
+    paths: {
+      "/a": {
+        get: {
+          parameters: [{
+            name: "q",
+            in: "query",
+            style: "simple",
+            schema: { type: "string" },
+          }],
+          responses: { "200": { description: "OK" } },
+        },
+      },
+    },
+  });
+  await withTempSpec(spec, async (path) => {
+    const plain = await runCli(["validate", path]);
+    assert(plain.stderr.includes("E1028"), plain.stderr);
+    assertEquals(plain.code, 0);
+    const strict = await runCli(["validate", "--fail-on-warnings", path]);
+    assertEquals(strict.code, 1);
+  });
+});
+
+Deno.test("validate: a file that does not exist exits with 3", async () => {
+  const result = await runCli(["validate", "/nonexistent/spec.yaml"]);
+  assertEquals(result.code, 3);
+});
+
+/** Run the server on `spec`, send `requests`, stop it; its exit code. */
+async function sessionExitCode(
+  spec: string,
+  args: string[],
+  requests: (base: string) => Promise<void>,
+): Promise<number> {
+  let code = -1;
+  await withTempSpec(spec, async (path) => {
+    const port = 5200 + Math.floor(Math.random() * 500);
+    const process = new Deno.Command("deno", {
+      args: [
+        "run",
+        "--allow-read",
+        "--allow-write",
+        "--allow-net",
+        "--allow-env",
+        "cmd/steady.ts",
+        "--port",
+        String(port),
+        "-q",
+        ...args,
+        path,
+      ],
+      stdout: "null",
+      stderr: "null",
+    }).spawn();
+    try {
+      assert(await waitForServer(port), "Server did not start within timeout");
+      await requests(`http://localhost:${port}`);
+    } finally {
+      process.kill("SIGTERM");
+      code = (await process.status).code;
+    }
+  });
+  return code;
+}
+
+Deno.test("server: a response the spec defines as 404 is not a failure", async () => {
+  const code = await sessionExitCode(ONLY_404, [], async (base) => {
+    const response = await fetch(`${base}/gone`);
+    await response.body?.cancel();
+    assertEquals(response.status, 404);
+  });
+  assertEquals(code, 0);
+});
+
+Deno.test("server: an SDK issue fails the session also when it is served", async () => {
+  const spec = JSON.stringify({
+    openapi: "3.1.0",
+    info: { title: "Body", version: "1.0.0" },
+    paths: {
+      "/a": {
+        post: {
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["n"],
+                  properties: { n: { type: "integer" } },
+                },
+              },
+            },
+          },
+          responses: { "200": { description: "OK" } },
+        },
+      },
+    },
+  });
+  const code = await sessionExitCode(
+    spec,
+    ["--reject-on-sdk-error=false"],
+    async (base) => {
+      const response = await fetch(`${base}/a`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ n: "one" }),
+      });
+      await response.body?.cancel();
+      assertEquals(response.status, 200);
+    },
+  );
+  assertEquals(code, 1);
 });

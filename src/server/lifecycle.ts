@@ -11,6 +11,7 @@ import type { SessionStore } from "../session/store.ts";
 import type { PipelineTimer } from "../timing.ts";
 import type { HttpMethod } from "../types.ts";
 import { type PathItemObject, readPaths } from "@steady/openapi";
+import { sessionExitCode } from "../exit-code.ts";
 
 /**
  * Log startup event
@@ -71,7 +72,7 @@ export function logShutdown(
   collector: DiagnosticCollector,
   startTime: Date,
   requestCount: number,
-  failedCount: number,
+  exitCode: number,
 ): void {
   const duration = Date.now() - startTime.getTime();
 
@@ -97,8 +98,9 @@ export function logShutdown(
     session: {
       duration,
       requestCount,
-      failedCount,
+      failedCount: stats.failedCount,
       validityRate,
+      exitCode,
       categoryBreakdown: collector.getCategoryBreakdown(),
     },
     topIssues,
@@ -110,33 +112,20 @@ export function logShutdown(
 }
 
 /**
- * Compute exit code based on session diagnostics and config flags.
- * 0 = clean, 1 = issues detected matching fail criteria.
+ * The exit code of the session (`src/exit-code.ts`): from the diagnostics
+ * of the requests and of startup, and the internal errors. A response the
+ * spec defines with status 400 or more does not count.
  */
 export function computeExitCode(
-  failedCount: number,
+  internalErrors: number,
   config: ServerConfig,
   collector: DiagnosticCollector,
 ): number {
-  if (failedCount > 0) return 1;
-
-  const runtimeDiags = collector.getRuntimeDiagnostics();
-
-  if (
-    config.failOnAmbiguous &&
-    runtimeDiags.some((d) => d.category === "ambiguous")
-  ) {
-    return 1;
-  }
-
-  if (
-    config.failOnWarnings &&
-    runtimeDiags.some((d) => d.severity === "warning")
-  ) {
-    return 1;
-  }
-
-  return 0;
+  return sessionExitCode({
+    internalErrors,
+    startup: collector.getStaticDiagnostics(),
+    requests: collector.getRuntimeDiagnostics(),
+  }, config);
 }
 
 /**

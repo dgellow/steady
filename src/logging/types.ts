@@ -95,8 +95,11 @@ export interface ShutdownEvent extends LogEvent {
   session: {
     duration: number;
     requestCount: number;
+    /** Requests with an SDK issue, rejected or served, or not routed. */
     failedCount: number;
     validityRate: number;
+    /** The exit code of the session (`src/exit-code.ts`). */
+    exitCode: number;
     categoryBreakdown: Partial<Record<IssueCategory, number>>;
   };
 

@@ -16,6 +16,11 @@ import {
 } from "../src/logging/format-diagnostic.ts";
 import { PipelineTimer } from "../src/timing.ts";
 import { readCommandLine, type ServeOptions } from "../src/cli/args.ts";
+import {
+  EXIT_CODE,
+  type FailCriteria,
+  validateExitCode,
+} from "../src/exit-code.ts";
 
 /** Options shared between startServer and startWithWatch. */
 interface ServerOptions extends ServeOptions {
@@ -82,19 +87,19 @@ export async function main(): Promise<void> {
 
   if (!commandLine.ok) {
     for (const error of commandLine.errors) console.error(cliError(error));
-    Deno.exit(1);
+    Deno.exit(EXIT_CODE.usage);
   }
 
   const { command } = commandLine;
   switch (command.kind) {
     case "version":
       console.log(`steady ${VERSION}`);
-      return Deno.exit(0);
+      return Deno.exit(EXIT_CODE.passed);
     case "help":
       printHelp(useColor);
-      return Deno.exit(0);
+      return Deno.exit(EXIT_CODE.passed);
     case "validate":
-      await validateCommand(command.args, useColor);
+      await validateCommand(command.args, command.criteria, useColor);
       return;
     case "explain": {
       const { explainCommand } = await import("../src/codes/explain.ts");
@@ -127,7 +132,7 @@ export async function main(): Promise<void> {
       console.error(formatExplainHint(error.diagnostics, useColor));
       console.error();
       console.error("Steady cannot load this spec. Fix the error and retry.");
-      Deno.exit(3);
+      Deno.exit(EXIT_CODE.failed);
     } else if (
       error instanceof ParseError || error instanceof SpecValidationError
     ) {
@@ -136,7 +141,7 @@ export async function main(): Promise<void> {
       console.error();
       console.error(formatDiagnosticSummary(diagnostics, useColor));
       console.error(formatExplainHint(diagnostics, useColor));
-      Deno.exit(3);
+      Deno.exit(EXIT_CODE.failed);
     } else if (error instanceof SteadyError) {
       console.error(error.format());
     } else {
@@ -145,7 +150,7 @@ export async function main(): Promise<void> {
       );
     }
     console.error("FATAL ERROR, steady shutting down");
-    Deno.exit(1);
+    Deno.exit(EXIT_CODE.failed);
   }
 }
 
@@ -296,34 +301,44 @@ async function startWithWatch(
   }
 }
 
-async function validateCommand(args: string[], useColor: boolean) {
-  if (args.length === 0 || args[0] === "--help" || args[0] === "-h") {
+async function validateCommand(
+  args: string[],
+  criteria: FailCriteria,
+  useColor: boolean,
+) {
+  const specPath = args[0];
+  if (specPath === undefined) {
     console.log(`
 ${
       colorize("steady validate", colors.bold, useColor)
-    } - Check if spec will work with Steady
+    } - Check a spec as Steady will serve it
 
-Usage: steady validate <openapi-spec>
+Usage: steady validate [--fail-on-warnings] [--fail-on-ambiguous] <openapi-spec>
 
-Checks if an OpenAPI 3.0 or 3.1 specification file can be loaded by the mock server.
-This is not a linter - it only verifies the spec is parseable and has required fields.
+Loads an OpenAPI 3.0 or 3.1 specification and runs Steady's spec analysis:
+the same E1xxx diagnostics the server reports at startup.
+
+Exit codes:
+  0  no diagnostic of severity error
+  1  a diagnostic of severity error; with --fail-on-warnings also a warning,
+     with --fail-on-ambiguous also an ambiguous diagnostic
+  2  the command line is wrong
+  3  the spec cannot be loaded
 
 Examples:
   steady validate api.yaml
-  steady validate openapi.json
+  steady validate --fail-on-warnings openapi.json
 `);
-    Deno.exit(0);
+    Deno.exit(EXIT_CODE.passed);
   }
-
-  const specPath = args[0];
-
-  if (!specPath) {
+  if (args.length > 1) {
     console.error(
       colorize("ERROR:", colors.bold + colors.red, useColor) +
-        " No spec file provided",
+        ` Unexpected argument ${
+          JSON.stringify(args[1])
+        }: steady validate checks one spec`,
     );
-    console.error(`\nUsage: steady validate <spec-file>`);
-    Deno.exit(1);
+    Deno.exit(EXIT_CODE.usage);
   }
 
   try {
@@ -357,9 +372,8 @@ Examples:
     console.error(formatDiagnosticSummary(analysis.diagnostics, useColor));
     console.error(formatExplainHint(analysis.diagnostics, useColor));
 
-    if (analysis.fatal) {
-      Deno.exit(3);
-    }
+    const exitCode = validateExitCode(analysis, criteria);
+    if (exitCode !== EXIT_CODE.passed) Deno.exit(exitCode);
   } catch (error) {
     if (
       error instanceof ParseError || error instanceof SpecValidationError
@@ -378,7 +392,8 @@ Examples:
           (error instanceof Error ? error.message : String(error)),
       );
     }
-    Deno.exit(1);
+    // The spec could not be loaded (a missing file, an unreadable one).
+    Deno.exit(EXIT_CODE.failed);
   }
 }
 
@@ -389,7 +404,7 @@ ${colorize("Steady", colors.bold, useColor)} - OpenAPI 3 mock server
 Usage: steady [command] [options] <openapi-spec>
 
 Commands:
-  validate <spec>          Validate an OpenAPI specification
+  validate <spec>          Check a spec as Steady will serve it (see steady validate)
   explain [code...]        Explain diagnostic codes (e.g., steady explain E3008)
   <spec>                   Start mock server (default command)
 
@@ -405,11 +420,21 @@ Options:
   --log-bodies             Show request/response bodies in summary mode
   -q, --quiet              Suppress per-request logging (startup/shutdown still print)
   --reject-on-sdk-error    Return 400 for SDK issues (E3xxx) instead of mock response (default: true)
-  --fail-on-ambiguous      Exit 1 if any ambiguous diagnostics found (CI mode)
-  --fail-on-warnings       Exit 1 if any warning-level diagnostics found (CI mode)
+  --fail-on-ambiguous      Exit 1 on an ambiguous diagnostic (CI mode)
+  --fail-on-warnings       Exit 1 on a warning or error, at startup too (CI mode)
   --no-color               Disable colored output (also respects NO_COLOR env)
   -h, --help               Show this help message
   --version                Show version number
+
+Exit codes:
+  0  passed
+  1  an SDK issue in a request, rejected or served; with --fail-on-ambiguous
+     also an ambiguous diagnostic, with --fail-on-warnings also a warning or
+     error, at startup or in a request (steady validate: see its help)
+  2  the command line is wrong (an unknown option, an invalid value)
+  3  Steady failed: the spec cannot be loaded, or a request got an internal
+     error. A response the spec defines with status 400 or more is not a
+     failure.
 
 Validator Options:
   --validator-query-array-format=<format>
