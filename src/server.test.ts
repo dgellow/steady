@@ -297,49 +297,29 @@ Deno.test({
 
 Deno.test({
   name:
-    "Server: returns empty JSON object when Accept: application/json but no content defined",
+    "Server: a response without content has no body and no Content-Type, whatever the Accept",
 }, async () => {
+  // OpenAPI 3.1.1, Response Object examples: "Response with no return
+  // value" is a Response Object without `content`.
   await withServer({}, async (_server, baseUrl) => {
-    const response = await fetch(`${baseUrl}/void-response`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-      },
-      body: JSON.stringify({ data: "test" }),
-    });
-    assertEquals(response.status, 200);
-
-    // When client accepts JSON but spec has no content, return empty object
-    const contentType = response.headers.get("Content-Type");
-    assertEquals(contentType, "application/json");
-
-    const body = await response.json();
-    assertEquals(body, {});
-  });
-});
-
-Deno.test({
-  name:
-    "Server: no Content-Type when client doesn't accept JSON and no content defined",
-}, async () => {
-  await withServer({}, async (_server, baseUrl) => {
-    const response = await fetch(`${baseUrl}/void-response`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Accept": "text/plain", // Explicitly doesn't accept JSON
-      },
-      body: JSON.stringify({ data: "test" }),
-    });
-    assertEquals(response.status, 200);
-
-    // When client doesn't accept JSON and no content defined, no Content-Type
-    const contentType = response.headers.get("Content-Type");
-    assertEquals(contentType, null);
-
-    const body = await response.text();
-    assertEquals(body, "");
+    for (const accept of [null, "application/json", "*/*", "text/plain"]) {
+      const response = await fetch(`${baseUrl}/void-response`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(accept === null ? {} : { "Accept": accept }),
+        },
+        body: JSON.stringify({ data: "test" }),
+      });
+      assertEquals(response.status, 200, String(accept));
+      assertEquals(response.headers.get("Content-Type"), null, String(accept));
+      assertEquals(
+        response.headers.get("X-Steady-Example-Source"),
+        "none",
+        String(accept),
+      );
+      assertEquals(await response.text(), "", String(accept));
+    }
   });
 });
 
