@@ -47,6 +47,29 @@ export function encodeHeaderText(text: string): string {
   );
 }
 
+/** Marks a value that `encodeHeaderTextWithin` cut. */
+const CUT_MARK = "...";
+
+/**
+ * `encodeHeaderText`, at most `maxLength` characters long. A longer value
+ * is cut at a character of the text (never inside a percent-escape or a
+ * UTF-8 sequence, so it still decodes) and ends in "...".
+ */
+export function encodeHeaderTextWithin(
+  text: string,
+  maxLength: number,
+): string {
+  const whole = encodeHeaderText(text);
+  if (whole.length <= maxLength) return whole;
+  let kept = "";
+  for (const character of text) {
+    const encoded = encodeHeaderText(character);
+    if (kept.length + encoded.length + CUT_MARK.length > maxLength) break;
+    kept += encoded;
+  }
+  return kept + CUT_MARK;
+}
+
 /**
  * Encode a URI reference (e.g. a Location taken from the spec) as a header
  * value.

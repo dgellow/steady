@@ -245,11 +245,18 @@ Informational headers returned by the server:
 | `X-Steady-Example-Source` | How the response was generated: `generated` or `none` |
 | `X-Steady-Streaming`      | Set to `true` for streaming responses                 |
 
-Each diagnostic also adds `X-Steady-Error-N-Code`, `X-Steady-Error-N-Path` and
-`X-Steady-Error-N-Message`. Path, message and `X-Steady-Matched-Path` can quote
-the request or the spec, so characters outside visible ASCII, and `%` itself,
-are percent-encoded as UTF-8. Read them back with a percent-decoder, for example
-`decodeURIComponent` in JavaScript or `urllib.parse.unquote` in Python.
+The first 10 diagnostics also add `X-Steady-Error-N-Code`,
+`X-Steady-Error-N-Path` and `X-Steady-Error-N-Message` (N from 1 to 10).
+`X-Steady-Error-Count` is always the full count; the full list is in the body of
+a rejection, the session report and the log. The bound keeps the response
+readable by HTTP clients: Python's `http.client` refuses more than 100 header
+lines, and Node's `fetch` more than 16 KiB of headers. A path longer than 256
+characters and a message longer than 384 are cut and end in `...`.
+
+Path, message and `X-Steady-Matched-Path` can quote the request or the spec, so
+characters outside visible ASCII, and `%` itself, are percent-encoded as UTF-8.
+Read them back with a percent-decoder, for example `decodeURIComponent` in
+JavaScript or `urllib.parse.unquote` in Python.
 
 ## Streaming Responses
 

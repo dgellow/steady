@@ -1,5 +1,9 @@
 import { assertEquals } from "@std/assert";
-import { encodeHeaderText, encodeUriReference } from "./http-header.ts";
+import {
+  encodeHeaderText,
+  encodeHeaderTextWithin,
+  encodeUriReference,
+} from "./http-header.ts";
 
 Deno.test("encodeHeaderText", async (t) => {
   await t.step("printable ASCII is unchanged", () => {
@@ -65,4 +69,17 @@ Deno.test("encodeUriReference", async (t) => {
       "/%E5%90%8D%E5%89%8D?q=a%20b%0A",
     );
   });
+});
+
+Deno.test("encodeHeaderTextWithin: a short value is unchanged", () => {
+  assertEquals(encodeHeaderTextWithin("café", 64), "caf%c3%a9");
+});
+
+Deno.test("encodeHeaderTextWithin: a long value is cut at a character and still decodes", () => {
+  for (let max = 3; max < 40; max++) {
+    const value = encodeHeaderTextWithin("é€\u{1f600}".repeat(5), max);
+    assertEquals(value.length <= max, true, `${max}: ${value}`);
+    assertEquals(value.endsWith("..."), true, value);
+    decodeURIComponent(value);
+  }
 });
