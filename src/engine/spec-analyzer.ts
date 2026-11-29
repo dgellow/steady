@@ -8,6 +8,7 @@
 
 import type {
   ComponentsObject,
+  HttpMethod,
   OpenAPIRaw,
   OperationObject,
   ReferenceTarget,
@@ -16,6 +17,7 @@ import type {
 import {
   followReference,
   type HeaderDeclaration,
+  HTTP_METHODS,
   indexDocument,
   isIgnoredHeader,
   isInterimStatus,
@@ -54,7 +56,6 @@ import {
 } from "../media-type.ts";
 import { writesStructured } from "../body-writer.ts";
 import type { PipelineTimer } from "../timing.ts";
-import { HTTP_METHODS, type HttpMethod } from "../types.ts";
 
 // ── Public interface ────────────────────────────────────────────────
 

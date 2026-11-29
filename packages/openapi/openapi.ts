@@ -70,19 +70,35 @@ export interface WebhooksObject {
   [name: string]: PathItemObject;
 }
 
-export interface PathItemObject {
+/**
+ * The fields of a Path Item that are operations, by HTTP method in lower
+ * case: those of OpenAPI 3.0 and 3.1, and `query` (OpenAPI 3.2; the
+ * QUERY method of the IETF HTTP working group draft).
+ */
+export const HTTP_METHODS = [
+  "get",
+  "post",
+  "put",
+  "delete",
+  "patch",
+  "head",
+  "options",
+  "trace",
+  "query",
+] as const;
+export type HttpMethod = (typeof HTTP_METHODS)[number];
+
+/** Whether `name` is a field of a Path Item that holds an operation. */
+export function isHttpMethod(name: string): name is HttpMethod {
+  return HTTP_METHODS.some((method) => method === name);
+}
+
+export type PathItemOperations = { [M in HttpMethod]?: OperationObject };
+
+export interface PathItemObject extends PathItemOperations {
   $ref?: string;
   summary?: string;
   description?: string;
-  get?: OperationObject;
-  post?: OperationObject;
-  put?: OperationObject;
-  delete?: OperationObject;
-  patch?: OperationObject;
-  head?: OperationObject;
-  options?: OperationObject;
-  trace?: OperationObject;
-  query?: OperationObject;
   servers?: ServerObject[];
   parameters?: (ParameterObject | ReferenceObject)[];
 }
