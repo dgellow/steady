@@ -1,5 +1,5 @@
 import { assertEquals } from "@std/assert";
-import type { OpenAPIRaw } from "./openapi.ts";
+import type { OpenAPIRaw, ParameterObject } from "./openapi.ts";
 import { OpenAPISpec } from "./spec.ts";
 import { SchemaRegistry } from "@steady/json-schema";
 
@@ -507,6 +507,57 @@ Deno.test("OpenAPISpec", async (t) => {
 
     assertEquals(schema, {});
   });
+
+  await t.step("leaves out the header parameters OpenAPI ignores", () => {
+    const header = (name: string): ParameterObject => ({
+      name,
+      in: "header",
+      schema: { type: "string" },
+    });
+    const spec = createSpec({
+      paths: {
+        "/h": {
+          get: {
+            parameters: [
+              header("Accept"),
+              header("content-type"),
+              header("AUTHORIZATION"),
+              header("X-Trace"),
+              { name: "Accept", in: "query", schema: { type: "string" } },
+            ],
+            responses: { "200": { description: "OK" } },
+          },
+        },
+      },
+    });
+    const doc = new OpenAPISpec(SchemaRegistry.fromSpec(spec));
+    assertEquals(
+      doc.getParameters("/h", "get").map((p) => `${p.in}:${p.name}`),
+      ["header:X-Trace", "query:Accept"],
+    );
+  });
+
+  await t.step(
+    "an operation's header parameter replaces the path's whatever the case",
+    () => {
+      const spec = createSpec({
+        paths: {
+          "/h": {
+            parameters: [{ name: "X-Version", in: "header", schema: {} }],
+            get: {
+              parameters: [{ name: "x-version", in: "header", schema: {} }],
+              responses: { "200": { description: "OK" } },
+            },
+          },
+        },
+      });
+      const doc = new OpenAPISpec(SchemaRegistry.fromSpec(spec));
+      assertEquals(
+        doc.getParameters("/h", "get").map((p) => p.name),
+        ["x-version"],
+      );
+    },
+  );
 
   // ── getResponseObject ───────────────────────────────────────────
 

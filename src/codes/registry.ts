@@ -54,6 +54,7 @@ export type ECode =
   | "E1023"
   | "E1024"
   | "E1025"
+  | "E1026"
   // E2xxx: Routing
   | "E2001"
   | "E2002"
@@ -245,6 +246,12 @@ const CODES: Record<ECode, ECodeDefinition> = {
   E1025: {
     title: "Invalid response key",
     severity: "error",
+    category: "spec-issue",
+    context: "startup",
+  },
+  E1026: {
+    title: "Header declaration ignored",
+    severity: "info",
     category: "spec-issue",
     context: "startup",
   },
