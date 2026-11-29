@@ -8,11 +8,15 @@
  * NDJSON Examples:
  * - Array of objects: each object is streamed as a JSON line
  * - Multiline string: each line is parsed as JSON and streamed
- * - No example: generates from schema with _stream metadata
+ * - No example: each line is an item generated from the schema
  *
  * SSE Examples:
  * - Array of SSE events: each item with event/data fields is streamed
- * - No example: generates from schema
+ * - No example: each event's data is generated from the schema
+ *
+ * A stream holds what the spec describes and nothing else: no metadata in
+ * the items, no event the spec does not declare. The end of the response
+ * ends the stream.
  */
 
 import type { Schema, SchemaRegistry } from "@steady/json-schema";
@@ -218,15 +222,6 @@ function createSSEFromExample(
     start(controller) {
       const emitEvent = () => {
         if (cancelled || eventIndex >= events.length) {
-          // Check if last event was a "done" type - if not, add one
-          const lastEvent = events[events.length - 1];
-          const lastEventType = lastEvent?.event?.toLowerCase();
-          if (
-            !cancelled && lastEventType !== "done" &&
-            lastEventType !== "complete" && lastEventType !== "end"
-          ) {
-            controller.enqueue(encoder.encode("event: done\ndata: {}\n\n"));
-          }
           controller.close();
           return;
         }
@@ -245,15 +240,6 @@ function createSSEFromExample(
         if (eventIndex < events.length && !cancelled) {
           timeoutId = setTimeout(emitEvent, interval);
         } else if (!cancelled) {
-          // Check if we need to add a done event
-          const lastEvent = events[events.length - 1];
-          const lastEventType = lastEvent?.event?.toLowerCase();
-          if (
-            lastEventType !== "done" && lastEventType !== "complete" &&
-            lastEventType !== "end"
-          ) {
-            controller.enqueue(encoder.encode("event: done\ndata: {}\n\n"));
-          }
           controller.close();
         }
       };
@@ -272,7 +258,6 @@ function createSSEFromExample(
 
 /**
  * Create NDJSON stream from a pre-defined example (array or multiline string).
- * Unlike schema-generated NDJSON, example-based NDJSON does NOT add _stream metadata.
  */
 function createNDJSONFromExample(
   example: unknown,
@@ -392,10 +377,6 @@ function createStreamFromSchema(
     start(controller) {
       const emitItem = () => {
         if (cancelled || itemIndex >= count) {
-          // Send done event for SSE
-          if (format === "sse" && !cancelled) {
-            controller.enqueue(encoder.encode("event: done\ndata: {}\n\n"));
-          }
           controller.close();
           return;
         }
@@ -407,26 +388,9 @@ function createStreamFromSchema(
           seed: itemSeed,
         });
 
-        let item: unknown;
-        if ("$ref" in schema && typeof schema.$ref === "string") {
-          const ref = schema.$ref;
-          const resolved = registry.resolveRef(ref);
-          if (resolved) {
-            item = generator.generateFromSchema(resolved.raw);
-          } else {
-            item = { error: `Unresolved reference: ${ref}` };
-          }
-        } else {
-          item = generator.generateFromSchema(schema);
-        }
-
-        // Format the item based on stream type
-        const formatted = formatSchemaStreamItem(
-          item,
-          format,
-          itemIndex,
-          count,
-        );
+        // The generator resolves a $ref through the registry.
+        const item = generator.generateFromSchema(schema);
+        const formatted = formatSchemaStreamItem(item, format, itemIndex);
         controller.enqueue(encoder.encode(formatted));
 
         itemIndex++;
@@ -435,10 +399,6 @@ function createStreamFromSchema(
         if (itemIndex < count && !cancelled) {
           timeoutId = setTimeout(emitItem, interval);
         } else if (!cancelled) {
-          // Send done event for SSE
-          if (format === "sse") {
-            controller.enqueue(encoder.encode("event: done\ndata: {}\n\n"));
-          }
           controller.close();
         }
       };
@@ -456,52 +416,19 @@ function createStreamFromSchema(
 }
 
 /**
- * Format a schema-generated item for streaming output
+ * Format a schema-generated item for streaming output: an SSE event whose
+ * data is the item, or an NDJSON line that is the item.
  */
 function formatSchemaStreamItem(
   item: unknown,
   format: "ndjson" | "sse",
   index: number,
-  total: number,
 ): string {
+  const json = JSON.stringify(item);
   if (format === "sse") {
-    // For SSE, wrap in proper event format
-    const json = JSON.stringify(item);
     return `id: ${index}\nevent: message\ndata: ${json}\n\n`;
   }
-
-  // NDJSON format: add metadata and output as JSON line
-  const itemWithMeta = addStreamingMetadata(item, index, total);
-  return JSON.stringify(itemWithMeta) + "\n";
-}
-
-/**
- * Add streaming metadata to an item (for NDJSON)
- */
-function addStreamingMetadata(
-  item: unknown,
-  index: number,
-  total: number,
-): unknown {
-  // If item is an object, add metadata fields
-  if (typeof item === "object" && item !== null && !Array.isArray(item)) {
-    return Object.assign({}, item, {
-      _stream: {
-        index,
-        total,
-        timestamp: new Date().toISOString(),
-      },
-    });
-  }
-  // For non-objects, wrap in an object
-  return {
-    data: item,
-    _stream: {
-      index,
-      total,
-      timestamp: new Date().toISOString(),
-    },
-  };
+  return json + "\n";
 }
 
 /**

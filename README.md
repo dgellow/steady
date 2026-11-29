@@ -283,16 +283,18 @@ curl -H "X-Steady-Stream-Count: 10" \
           application/x-ndjson:
             schema:
               type: object
+              required: [id, value]
               properties:
                 id: { type: integer }
                 value: { type: number }
 ```
 
-Output:
+Output, each line an item generated from the schema (first two lines, default
+seed):
 
 ```
-{"id":1,"value":42.5,"_stream":{"index":0,"total":5,"timestamp":"..."}}
-{"id":2,"value":43.1,"_stream":{"index":1,"total":5,"timestamp":"..."}}
+{"id":10,"value":60.796126751599886}
+{"id":62,"value":67.01414588234115}
 ...
 ```
 
@@ -345,8 +347,8 @@ SSE events support these fields:
 - `id` - Custom event ID (auto-generated if omitted; set to `null` to omit)
 - `retry` - Reconnection timeout in milliseconds
 
-If the last event isn't `done`, `complete`, or `end`, Steady automatically
-appends a `done` event to signal stream completion.
+Steady sends the example's events and no others; the end of the response ends
+the stream.
 
 ### OpenAI-Style SSE
 

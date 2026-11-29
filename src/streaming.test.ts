@@ -3,6 +3,7 @@
  */
 
 import { assertEquals, assertStringIncludes } from "@std/assert";
+import { delay } from "@std/async/delay";
 import type { Schema } from "@steady/json-schema";
 import {
   createStreamingResponse,
@@ -14,6 +15,11 @@ import {
   parseStreamingOptions,
 } from "./streaming.ts";
 import { SchemaRegistry } from "@steady/json-schema";
+
+/** The whole body of a stream, as text. */
+function readAll(stream: ReadableStream<Uint8Array>): Promise<string> {
+  return new Response(stream).text();
+}
 
 Deno.test("isStreamingContentType: recognizes NDJSON content types", () => {
   assertEquals(isStreamingContentType("application/x-ndjson"), true);
@@ -116,14 +122,15 @@ Deno.test("parseStreamingOptions: rejects negative interval", () => {
   assertEquals(options.interval, undefined);
 });
 
-Deno.test("createStreamingResponse: generates NDJSON stream", async () => {
+Deno.test("createStreamingResponse: NDJSON from a schema: each line is an item and nothing else", async () => {
   const doc = {
     type: "object",
     properties: {
-      id: { type: "integer" },
-      name: { type: "string" },
+      id: { const: 1 },
+      name: { const: "a" },
     },
     required: ["id", "name"],
+    additionalProperties: false,
   } satisfies Schema;
 
   const registry = SchemaRegistry.fromSpec({ schema: doc });
@@ -134,36 +141,30 @@ Deno.test("createStreamingResponse: generates NDJSON stream", async () => {
     { count: 3, interval: 0 },
   );
 
-  const reader = stream.getReader();
-  const decoder = new TextDecoder();
-  let fullText = "";
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    fullText += decoder.decode(value);
-  }
-
-  // Split by newlines and parse
-  const lines = fullText.trim().split("\n");
-  assertEquals(lines.length, 3);
-
-  // Each line should be valid JSON
-  for (const line of lines) {
-    const parsed = JSON.parse(line);
-    assertEquals(typeof parsed._stream, "object");
-    assertEquals(typeof parsed._stream.index, "number");
-    assertEquals(typeof parsed._stream.total, "number");
-    assertEquals(parsed._stream.total, 3);
-  }
+  assertEquals(
+    await readAll(stream),
+    '{"id":1,"name":"a"}\n'.repeat(3),
+  );
 });
 
-Deno.test("createStreamingResponse: generates SSE stream", async () => {
+Deno.test("createStreamingResponse: NDJSON from a schema: an item that is not an object is not wrapped", async () => {
+  const doc = { type: "string", const: "tick" } satisfies Schema;
+  const registry = SchemaRegistry.fromSpec({ schema: doc });
+  const { stream } = createStreamingResponse(
+    registry,
+    doc,
+    "ndjson",
+    { count: 2, interval: 0 },
+  );
+
+  assertEquals(await readAll(stream), '"tick"\n"tick"\n');
+});
+
+Deno.test("createStreamingResponse: SSE from a schema: the generated events and no others", async () => {
   const doc = {
     type: "object",
-    properties: {
-      value: { type: "integer" },
-    },
+    properties: { value: { const: 7 } },
+    required: ["value"],
   } satisfies Schema;
 
   const registry = SchemaRegistry.fromSpec({ schema: doc });
@@ -174,22 +175,11 @@ Deno.test("createStreamingResponse: generates SSE stream", async () => {
     { count: 2, interval: 0 },
   );
 
-  const reader = stream.getReader();
-  const decoder = new TextDecoder();
-  let fullText = "";
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    fullText += decoder.decode(value);
-  }
-
-  // SSE format should have id, event, and data lines
-  assertStringIncludes(fullText, "id: 0");
-  assertStringIncludes(fullText, "event: message");
-  assertStringIncludes(fullText, "data: {");
-  // Should end with done event
-  assertStringIncludes(fullText, "event: done");
+  assertEquals(
+    await readAll(stream),
+    'id: 0\nevent: message\ndata: {"value":7}\n\n' +
+      'id: 1\nevent: message\ndata: {"value":7}\n\n',
+  );
 });
 
 Deno.test("createStreamingResponse: uses deterministic seeds", async () => {
@@ -197,54 +187,25 @@ Deno.test("createStreamingResponse: uses deterministic seeds", async () => {
     type: "object",
     properties: {
       id: { type: "integer" },
+      at: { type: "string", format: "date-time" },
     },
+    required: ["id", "at"],
   } satisfies Schema;
 
   const registry = SchemaRegistry.fromSpec({ schema: doc });
+  const generate = () =>
+    readAll(
+      createStreamingResponse(
+        registry,
+        doc,
+        "ndjson",
+        { count: 2, interval: 0, generatorOptions: { seed: 42 } },
+      ).stream,
+    );
 
-  // Generate twice with same seed
-  const { stream: stream1 } = createStreamingResponse(
-    registry,
-    doc,
-    "ndjson",
-    { count: 2, interval: 0, generatorOptions: { seed: 42 } },
-  );
-
-  const { stream: stream2 } = createStreamingResponse(
-    registry,
-    doc,
-    "ndjson",
-    { count: 2, interval: 0, generatorOptions: { seed: 42 } },
-  );
-
-  const readAll = async (stream: ReadableStream<Uint8Array>) => {
-    const reader = stream.getReader();
-    const decoder = new TextDecoder();
-    let text = "";
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      text += decoder.decode(value);
-    }
-    return text;
-  };
-
-  const text1 = await readAll(stream1);
-  const text2 = await readAll(stream2);
-
-  // Parse and compare data (ignoring timestamps which will differ)
-  const lines1 = text1.trim().split("\n").map((l) => {
-    const obj = JSON.parse(l);
-    delete obj._stream.timestamp;
-    return obj;
-  });
-  const lines2 = text2.trim().split("\n").map((l) => {
-    const obj = JSON.parse(l);
-    delete obj._stream.timestamp;
-    return obj;
-  });
-
-  assertEquals(lines1, lines2);
+  const first = await generate();
+  await delay(5);
+  assertEquals(await generate(), first);
 });
 
 Deno.test("createStreamingResponse: handles $ref schemas", async () => {
@@ -254,8 +215,9 @@ Deno.test("createStreamingResponse: handles $ref schemas", async () => {
         Event: {
           type: "object",
           properties: {
-            type: { type: "string" },
+            type: { const: "created" },
           },
+          required: ["type"],
         },
       },
     },
@@ -269,20 +231,7 @@ Deno.test("createStreamingResponse: handles $ref schemas", async () => {
     { count: 1, interval: 0 },
   );
 
-  const reader = stream.getReader();
-  const decoder = new TextDecoder();
-  let fullText = "";
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    fullText += decoder.decode(value);
-  }
-
-  const lines = fullText.trim().split("\n");
-  assertEquals(lines.length, 1);
-  const parsed = JSON.parse(lines[0]!);
-  assertEquals(typeof parsed._stream, "object");
+  assertEquals(await readAll(stream), '{"type":"created"}\n');
 });
 
 // SSE Example Sequence Tests
@@ -363,7 +312,7 @@ Deno.test("createStreamingResponse: SSE with example event sequence", async () =
   assertEquals(doneMatches, null);
 });
 
-Deno.test("createStreamingResponse: SSE adds done event if missing", async () => {
+Deno.test("createStreamingResponse: SSE example: the example's events and no others", async () => {
   const doc = { type: "object" } satisfies Schema;
   const registry = SchemaRegistry.fromSpec({ schema: doc });
 
@@ -379,18 +328,35 @@ Deno.test("createStreamingResponse: SSE adds done event if missing", async () =>
     { example: exampleEvents, interval: 0 },
   );
 
-  const reader = stream.getReader();
-  const decoder = new TextDecoder();
-  let fullText = "";
+  assertEquals(
+    await readAll(stream),
+    'id: 0\nevent: message\ndata: {"text":"Hello"}\n\n' +
+      'id: 1\nevent: message\ndata: {"text":"World"}\n\n',
+  );
+});
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    fullText += decoder.decode(value);
-  }
+Deno.test("createStreamingResponse: SSE example in the OpenAI style, as the README shows it", async () => {
+  const doc = { type: "object" } satisfies Schema;
+  const registry = SchemaRegistry.fromSpec({ schema: doc });
 
-  // Should have auto-added done event since last wasn't done/complete/end
-  assertStringIncludes(fullText, "event: done");
+  const { stream } = createStreamingResponse(
+    registry,
+    doc,
+    "sse",
+    {
+      interval: 0,
+      example: [
+        { event: "message", data: { delta: { content: "Hello" } } },
+        { event: null, id: null, data: "[DONE]" },
+      ],
+    },
+  );
+
+  assertEquals(
+    await readAll(stream),
+    'id: 0\nevent: message\ndata: {"delta":{"content":"Hello"}}\n\n' +
+      "data: [DONE]\n\n",
+  );
 });
 
 Deno.test("createStreamingResponse: SSE supports custom event IDs", async () => {
@@ -450,34 +416,6 @@ Deno.test("createStreamingResponse: SSE supports retry field", async () => {
   }
 
   assertStringIncludes(fullText, "retry: 5000");
-});
-
-Deno.test("createStreamingResponse: SSE schema-based adds done event", async () => {
-  const doc = {
-    type: "object",
-    properties: { value: { type: "integer" } },
-  } satisfies Schema;
-
-  const registry = SchemaRegistry.fromSpec({ schema: doc });
-  const { stream } = createStreamingResponse(
-    registry,
-    doc,
-    "sse",
-    { count: 2, interval: 0 },
-  );
-
-  const reader = stream.getReader();
-  const decoder = new TextDecoder();
-  let fullText = "";
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    fullText += decoder.decode(value);
-  }
-
-  // Schema-based SSE should end with done event
-  assertStringIncludes(fullText, "event: done\ndata: {}");
 });
 
 // NDJSON Example Tests
@@ -667,7 +605,8 @@ Deno.test("createStreamingResponse: NDJSON example does not add _stream metadata
 Deno.test("createStreamingResponse: NDJSON with invalid example returns warning and falls back to schema", async () => {
   const doc = {
     type: "object",
-    properties: { id: { type: "integer" } },
+    properties: { id: { const: 5 } },
+    required: ["id"],
   } satisfies Schema;
   const registry = SchemaRegistry.fromSpec({ schema: doc });
 
@@ -679,21 +618,8 @@ Deno.test("createStreamingResponse: NDJSON with invalid example returns warning 
     { example: "not valid json", count: 1, interval: 0 },
   );
 
-  const reader = stream.getReader();
-  const decoder = new TextDecoder();
-  let fullText = "";
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    fullText += decoder.decode(value);
-  }
-
-  // Should have returned a warning about invalid example
   assertEquals(warnings.length, 1);
   assertStringIncludes(warnings[0]!, "NDJSON example provided but not valid");
-
-  // Should have fallen back to schema generation (with _stream metadata)
-  const parsed = JSON.parse(fullText.trim().split("\n")[0]!);
-  assertEquals(typeof parsed._stream, "object");
+  // Generated from the schema
+  assertEquals(await readAll(stream), '{"id":5}\n');
 });
