@@ -75,7 +75,13 @@ const TABLE: Row[] = [
     array: ".blue.black.brown",
     object: ".R=100.G=200.B=150",
   }),
-  // form: query (cookie below)
+  // form: query; cookie, for the one cell OpenAPI defines there. Appendix
+  // D (3.1.1, 3.0.4): form style in a cookie "is ambiguous for a single
+  // value, and incorrect for multiple values", and whether the single
+  // value carries RFC 6570's "?" is implementation-defined. The table's
+  // own examples have none, as the Cookie header does.
+  ...cells("form", false, ["cookie"], { string: "color=blue" }),
+  ...cells("form", true, ["cookie"], { string: "color=blue" }),
   ...cells("form", false, ["query"], {
     string: "color=blue",
     array: "color=blue,black,brown",

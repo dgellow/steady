@@ -22,6 +22,7 @@
     "jsr:@std/path@^1.1.4": "1.1.4",
     "jsr:@std/testing@*": "1.0.17",
     "jsr:@std/testing@^1.0.17": "1.0.17",
+    "jsr:@std/text@^1.1.0": "1.1.0",
     "jsr:@std/yaml@*": "1.0.10",
     "jsr:@std/yaml@^1.0.10": "1.0.10",
     "jsr:@ts-morph/bootstrap@0.27": "0.27.0",
@@ -124,6 +125,9 @@
         "jsr:@std/internal",
         "jsr:@std/path@^1.1.4"
       ]
+    },
+    "@std/text@1.1.0": {
+      "integrity": "3db511996317f63e35b76fe18fe35249723ae0ff6f8305398c78dd64ffa809a7"
     },
     "@std/yaml@1.0.10": {
       "integrity": "245706ea3511cc50c8c6d00339c23ea2ffa27bd2c7ea5445338f8feff31fa58e"
@@ -616,6 +620,7 @@
       "jsr:@std/media-types@^1.1.0",
       "jsr:@std/path@^1.1.3",
       "jsr:@std/testing@^1.0.17",
+      "jsr:@std/text@^1.1.0",
       "jsr:@std/yaml@^1.0.10",
       "npm:fast-check@^4.10.2"
     ]
