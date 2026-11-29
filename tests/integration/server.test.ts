@@ -97,12 +97,14 @@ Deno.test("multiple path parameters + URL encoding", () => {
   assertEquals(result.user_id, "123");
   assertEquals(result.post_id, "456");
 
+  // The value keeps its percent-encoding; the parameter's style decodes it
+  // after splitting (deserializePathParam).
   const encoded = matchPathPattern(
     "/api/v1/items/hello%20world",
     "/api/v1/items/{item_id}",
   );
   assertExists(encoded);
-  assertEquals(encoded.item_id, "hello world");
+  assertEquals(encoded.item_id, "hello%20world");
 });
 
 Deno.test("path matching edge cases", () => {

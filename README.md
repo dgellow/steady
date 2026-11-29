@@ -104,13 +104,15 @@ per-request via headers.
 
 **Object formats** (`--validator-query-object-format`):
 
-| Format       | Example                             | OpenAPI Equivalent          |
-| ------------ | ----------------------------------- | --------------------------- |
-| `auto`       | Read from spec (default)            | -                           |
-| `flat`       | `role=admin&firstName=Alex`         | `style=form, explode=true`  |
-| `flat-comma` | `id=role,admin,firstName,Alex`      | `style=form, explode=false` |
-| `brackets`   | `id[role]=admin&id[firstName]=Alex` | `style=deepObject`          |
-| `dots`       | `id.role=admin&id.firstName=Alex`   | Non-standard (SDK compat)   |
+| Format       | Example                              | OpenAPI Equivalent          |
+| ------------ | ------------------------------------ | --------------------------- |
+| `auto`       | Read from spec (default)             | -                           |
+| `flat`       | `role=admin&firstName=Alex`          | `style=form, explode=true`  |
+| `flat-comma` | `id=role,admin,firstName,Alex`       | `style=form, explode=false` |
+| `flat-space` | `id=role%20admin%20firstName%20Alex` | `style=spaceDelimited`      |
+| `flat-pipe`  | `id=role\|admin\|firstName\|Alex`    | `style=pipeDelimited`       |
+| `brackets`   | `id[role]=admin&id[firstName]=Alex`  | `style=deepObject`          |
+| `dots`       | `id.role=admin&id.firstName=Alex`    | Non-standard (SDK compat)   |
 
 ### Form Parameter Serialization
 
@@ -135,6 +137,8 @@ query parameters. Configure via CLI flags or per-request headers.
 | `auto`       | Read from spec (default)       | -                           |
 | `flat`       | `name=sam&age=30`              | `style=form, explode=true`  |
 | `flat-comma` | `id=role,admin,firstName,Alex` | `style=form, explode=false` |
+| `flat-space` | `id=role%20admin`              | `style=spaceDelimited`      |
+| `flat-pipe`  | `id=role\|admin`               | `style=pipeDelimited`       |
 | `brackets`   | `user[name]=sam`               | `style=deepObject`          |
 | `dots`       | `user.name=sam`                | Non-standard (SDK compat)   |
 

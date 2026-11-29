@@ -11,7 +11,8 @@ import type { ResolvedParameter } from "./diagnostic-engine.ts";
 import {
   coerceDeep,
   coerceScalar,
-  deserializeNonQueryParam,
+  deserializeHeaderOrCookieParam,
+  deserializePathParam,
   getExpectedQueryKeys,
   isArraySchema,
   isObjectSchema,
@@ -737,27 +738,27 @@ Deno.test("getExpectedQueryKeys: non-query params excluded", () => {
   assertEquals(known.has("X-Api-Key"), false);
 });
 
-// ── deserializeNonQueryParam ──────────────────────────────────────
+// ── deserializeHeaderOrCookieParam, deserializePathParam ──────────────────────────────────────
 
-Deno.test("deserializeNonQueryParam: header array splits comma-separated values", () => {
+Deno.test("deserializeHeaderOrCookieParam: header array splits comma-separated values", () => {
   const param = makeParam({
     name: "X-Flags",
     in: "header",
     schema: { type: "array", items: { type: "string" } },
   });
-  assertEquals(deserializeNonQueryParam("F1, F2", param), ["F1", "F2"]);
+  assertEquals(deserializeHeaderOrCookieParam("F1, F2", param), ["F1", "F2"]);
 });
 
-Deno.test("deserializeNonQueryParam: header array coerces integer items", () => {
+Deno.test("deserializeHeaderOrCookieParam: header array coerces integer items", () => {
   const param = makeParam({
     name: "X-Ids",
     in: "header",
     schema: { type: "array", items: { type: "integer" } },
   });
-  assertEquals(deserializeNonQueryParam("1,2,3", param), [1, 2, 3]);
+  assertEquals(deserializeHeaderOrCookieParam("1,2,3", param), [1, 2, 3]);
 });
 
-Deno.test("deserializeNonQueryParam: header object explode=false parses alternating key,value", () => {
+Deno.test("deserializeHeaderOrCookieParam: header object explode=false parses alternating key,value", () => {
   const param = makeParam({
     name: "X-Color",
     in: "header",
@@ -770,14 +771,14 @@ Deno.test("deserializeNonQueryParam: header object explode=false parses alternat
       },
     },
   });
-  assertEquals(deserializeNonQueryParam("R,100,G,200,B,150", param), {
+  assertEquals(deserializeHeaderOrCookieParam("R,100,G,200,B,150", param), {
     R: 100,
     G: 200,
     B: 150,
   });
 });
 
-Deno.test("deserializeNonQueryParam: header object explode=true parses key=value pairs", () => {
+Deno.test("deserializeHeaderOrCookieParam: header object explode=true parses key=value pairs", () => {
   const param = makeParam({
     name: "X-Color",
     in: "header",
@@ -791,45 +792,77 @@ Deno.test("deserializeNonQueryParam: header object explode=true parses key=value
       },
     },
   });
-  assertEquals(deserializeNonQueryParam("R=100,G=200,B=150", param), {
+  assertEquals(deserializeHeaderOrCookieParam("R=100,G=200,B=150", param), {
     R: 100,
     G: 200,
     B: 150,
   });
 });
 
-Deno.test("deserializeNonQueryParam: header scalar coerces type", () => {
+Deno.test("deserializeHeaderOrCookieParam: header scalar coerces type", () => {
   const param = makeParam({
     name: "X-Count",
     in: "header",
     schema: { type: "integer" },
   });
-  assertEquals(deserializeNonQueryParam("42", param), 42);
+  assertEquals(deserializeHeaderOrCookieParam("42", param), 42);
 });
 
-Deno.test("deserializeNonQueryParam: path array splits comma-separated", () => {
+Deno.test("deserializePathParam: simple array splits at commas, then decodes", () => {
   const param = makeParam({
     name: "ids",
     in: "path",
     schema: { type: "array", items: { type: "integer" } },
   });
-  assertEquals(deserializeNonQueryParam("1,2,3", param), [1, 2, 3]);
+  assertEquals(deserializePathParam("1,2,3", param), {
+    ok: true,
+    value: [1, 2, 3],
+  });
+  const names = makeParam({
+    name: "names",
+    in: "path",
+    schema: { type: "array", items: { type: "string" } },
+  });
+  assertEquals(deserializePathParam("a%2Cb,c%20d", names), {
+    ok: true,
+    value: ["a,b", "c d"],
+  });
 });
 
-Deno.test("deserializeNonQueryParam: cookie array splits comma-separated", () => {
+Deno.test("deserializePathParam: label and matrix need their prefix", () => {
+  for (const style of ["label", "matrix"]) {
+    const param = makeParam({
+      name: "id",
+      in: "path",
+      style,
+      schema: { type: "integer" },
+    });
+    assertEquals(deserializePathParam("5", param).ok, false, style);
+  }
+  const matrix = makeParam({
+    name: "id",
+    in: "path",
+    style: "matrix",
+    schema: { type: "integer" },
+  });
+  assertEquals(deserializePathParam(";id=5", matrix), { ok: true, value: 5 });
+  assertEquals(deserializePathParam(";other=5", matrix).ok, false);
+});
+
+Deno.test("deserializeHeaderOrCookieParam: cookie array splits comma-separated", () => {
   const param = makeParam({
     name: "prefs",
     in: "cookie",
     schema: { type: "array", items: { type: "string" } },
   });
-  assertEquals(deserializeNonQueryParam("a,b,c", param), ["a", "b", "c"]);
+  assertEquals(deserializeHeaderOrCookieParam("a,b,c", param), ["a", "b", "c"]);
 });
 
-Deno.test("deserializeNonQueryParam: boolean schema returns raw string", () => {
+Deno.test("deserializeHeaderOrCookieParam: boolean schema returns raw string", () => {
   const param = makeParam({
     name: "X-Custom",
     in: "header",
     schema: true as unknown as null,
   });
-  assertEquals(deserializeNonQueryParam("anything", param), "anything");
+  assertEquals(deserializeHeaderOrCookieParam("anything", param), "anything");
 });

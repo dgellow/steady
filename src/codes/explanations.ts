@@ -913,10 +913,13 @@ const EXPLANATIONS: Record<ECode, Explanation> = {
 
   E3014: {
     description:
-      "A query parameter was sent with a different serialization format\n" +
-      "than the spec expects. The base parameter name is recognized, but\n" +
-      "the format differs. For example, the SDK sent `items[]` (bracket style)\n" +
-      "but the spec defines `items` (expecting comma or repeat style).",
+      "A parameter was sent with a different serialization format\n" +
+      "than the spec expects. In the query, the base parameter name is\n" +
+      "recognized but the format differs: the SDK sent `items[]` (bracket\n" +
+      "style) where the spec defines `items` (comma or repeat style). In\n" +
+      "the path, the segment is not in the form of the parameter's style:\n" +
+      'a label value without its leading ".", a matrix value without\n' +
+      '";name=" (RFC 6570, sections 3.2.5 and 3.2.7).',
     reasoning: "This is an SDK issue. The SDK chose the wrong serialization\n" +
       "format for this parameter. The parameter name is correct (the\n" +
       "base name matches), so the intent is clear, but the encoding\n" +

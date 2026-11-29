@@ -36,7 +36,8 @@ import { essenceMatches, getMediaType, parseAccept } from "../media-type.ts";
 import type { Router } from "../router.ts";
 import { interpret } from "./interpreter.ts";
 import {
-  deserializeNonQueryParam,
+  deserializeHeaderOrCookieParam,
+  deserializePathParam,
   getExpectedQueryKeys,
   parseQueryParam,
 } from "./parameter-parser.ts";
@@ -263,7 +264,24 @@ export class DiagnosticEngine {
         if (param.schema && param.schemaPath) {
           const rawValue = getParameterValue(param, request);
           if (rawValue !== undefined) {
-            const coerced = deserializeNonQueryParam(rawValue, param);
+            let coerced: unknown;
+            if (param.in === "path") {
+              const read = deserializePathParam(rawValue, param);
+              if (!read.ok) {
+                diagnostics.push(
+                  createPathStyleMismatchDiagnostic(
+                    param,
+                    rawValue,
+                    read.reason,
+                    operationPath,
+                  ),
+                );
+                continue;
+              }
+              coerced = read.value;
+            } else {
+              coerced = deserializeHeaderOrCookieParam(rawValue, param);
+            }
             const location: DiagnosticLocation = param.in;
             const dataPath = [param.in, param.name];
 
@@ -837,6 +855,51 @@ function extractBaseName(key: string): string {
   if (dotIndex > 0) return key.slice(0, dotIndex);
 
   return key;
+}
+
+/**
+ * Create an E3014 diagnostic for a path parameter that is not in the form
+ * its style defines (a label value without ".", a matrix value without
+ * ";name=").
+ */
+function createPathStyleMismatchDiagnostic(
+  param: ResolvedParameter,
+  segment: string,
+  reason: string,
+  operationPath: PointerPath,
+): Diagnostic {
+  const e3014 = getCode("E3014");
+  const style = param.style ?? "simple";
+  return {
+    code: "E3014",
+    severity: e3014.severity,
+    category: e3014.category,
+    requestPath: `path.${param.name}`,
+    specPointer: formatFragmentPointer([...operationPath, "parameters"]),
+    message:
+      `Path parameter "${param.name}" has style ${style}, but the request sends ${
+        JSON.stringify(segment)
+      }: ${reason}`,
+    expected: style,
+    actual: segment,
+    suggestion: `Serialize "${param.name}" in ${style} style (RFC 6570), e.g. ${
+      styleExample(style, param.name)
+    }`,
+    attribution: {
+      confidence: 0.9,
+      reasoning: [
+        `Spec defines path parameter '${param.name}' with style ${style}`,
+        `The request path segment ${
+          JSON.stringify(segment)
+        } is not in that form`,
+      ],
+    },
+  };
+}
+
+/** An example of a path style, for a suggestion. */
+function styleExample(style: string, name: string): string {
+  return style === "matrix" ? `";${name}=value"` : '".value"';
 }
 
 /**

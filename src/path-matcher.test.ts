@@ -100,18 +100,23 @@ Deno.test("matchCompiledPath: returns null for literal mismatch", () => {
   assertEquals(result, null);
 });
 
-Deno.test("matchCompiledPath: decodes URL-encoded path parameters", () => {
+Deno.test("matchCompiledPath: keeps the percent-encoding of parameter values", () => {
   const compiled = compilePathPattern("/items/{name}");
   const result = matchCompiledPath("/items/hello%20world", compiled);
 
-  assertEquals(result, { name: "hello world" });
+  assertEquals(result, { name: "hello%20world" });
 });
 
-Deno.test("matchCompiledPath: handles special characters in parameters", () => {
+Deno.test("matchCompiledPath: an encoded slash stays in its segment", () => {
   const compiled = compilePathPattern("/files/{path}");
   const result = matchCompiledPath("/files/foo%2Fbar%2Fbaz", compiled);
 
-  assertEquals(result, { path: "foo/bar/baz" });
+  assertEquals(result, { path: "foo%2Fbar%2Fbaz" });
+});
+
+Deno.test("matchCompiledPath: a value that does not decode matches nothing", () => {
+  const compiled = compilePathPattern("/files/{path}");
+  assertEquals(matchCompiledPath("/files/%E0%A4%A", compiled), null);
 });
 
 Deno.test("matchCompiledPath: handles empty path matching empty pattern", () => {
@@ -323,8 +328,9 @@ Deno.test("matchPathPattern: returns null for empty parameter before extension",
   assertEquals(result, null);
 });
 
-Deno.test("matchPathPattern: handles URL-encoded dot in parameter", () => {
-  // %2E is URL-encoded dot
+Deno.test("matchPathPattern: an encoded dot stays encoded in the value", () => {
+  // %2E is an encoded dot. Decoding is the style's job: in label style a
+  // dot is a delimiter and %2E is not.
   const result = matchPathPattern("/files/test%2Ejson", "/files/{name}");
-  assertEquals(result, { name: "test.json" });
+  assertEquals(result, { name: "test%2Ejson" });
 });
