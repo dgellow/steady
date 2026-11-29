@@ -18,8 +18,6 @@ import {
   getOwn,
   isFragmentPointer,
   isPlainObject,
-  parseFragmentPointer,
-  type PointerPath,
   resolve as resolvePointer,
   ROOT,
 } from "@steady/json-pointer";
@@ -297,13 +295,7 @@ export class RegistryResponseGenerator {
     }
   }
 
-  /**
-   * Generate data for a schema at the given pointer.
-   *
-   * Public entry: accepts a raw `FragmentPointer`, parses it into a
-   * structured `PointerPath` exactly once, and hands off to the
-   * path-based recursion.
-   */
+  /** Generate data for the schema at a pointer in the registry. */
   generate(pointer: FragmentPointer): unknown {
     const schema = this.registry.get(pointer);
     if (!schema) {
@@ -312,32 +304,20 @@ export class RegistryResponseGenerator {
     // Reset RNG state for deterministic output per-call
     this.seed = this.initialSeed;
     this.visited.clear();
-    return this.generateFromPath(schema.raw, parseFragmentPointer(pointer));
+    return this.generateValue(schema.raw);
   }
 
   /**
-   * Generate data from a schema object at a raw `FragmentPointer` position.
-   *
-   * Public entry for inline schemas (not stored in the registry). Parses
-   * the pointer once and delegates to the structured recursion.
+   * Generate data from a schema object that is not looked up in the
+   * registry (an inline schema). Its `$ref`s are resolved through the
+   * registry.
    */
-  generateFromSchema(
-    schema: Schema | boolean,
-    pointer: FragmentPointer,
-  ): unknown {
-    return this.generateFromPath(schema, parseFragmentPointer(pointer));
+  generateFromSchema(schema: Schema | boolean): unknown {
+    return this.generateValue(schema);
   }
 
-  /**
-   * Recursive engine: walks a schema while tracking its position as a
-   * structured `PointerPath`. Never concatenates strings; appends via
-   * `[...path, segment]`. Parses raw pointers only when crossing a
-   * `$ref` boundary.
-   */
-  private generateFromPath(
-    schema: Schema | boolean,
-    path: PointerPath,
-  ): unknown {
+  /** Recursive engine. */
+  private generateValue(schema: Schema | boolean): unknown {
     // Handle boolean schemas
     if (typeof schema === "boolean") {
       return schema ? {} : null;
@@ -357,7 +337,6 @@ export class RegistryResponseGenerator {
       // the spec.
       const hops: string[] = [];
       let target: Schema | boolean = schema;
-      let targetPath = path;
       let next: string | undefined = ref;
       let dead = false;
       while (next !== undefined) {
@@ -381,17 +360,14 @@ export class RegistryResponseGenerator {
           break;
         }
 
-        // After a $ref hop, the path resets to the target schema's
-        // canonical location in the spec. The registry already knows it.
         this.visited.add(next);
         hops.push(next);
         target = resolved.raw;
-        targetPath = parseFragmentPointer(resolved.pointer);
         next = typeof target === "boolean" ? undefined : target.$ref;
       }
 
       try {
-        return dead ? null : this.generateFromPath(target, targetPath);
+        return dead ? null : this.generateValue(target);
       } finally {
         for (const hop of hops) this.visited.delete(hop);
       }
@@ -447,13 +423,13 @@ export class RegistryResponseGenerator {
       );
       const first = nonNullOptions[0] ?? schema.anyOf[0];
       if (first === undefined) return {};
-      return this.generateFromPath(first, [...path, "anyOf", "0"]);
+      return this.generateValue(first);
     }
 
     if (schema.oneOf?.length) {
       const first = schema.oneOf[0];
       if (first === undefined) return {};
-      return this.generateFromPath(first, [...path, "oneOf", "0"]);
+      return this.generateValue(first);
     }
 
     if (schema.allOf?.length) {
@@ -462,7 +438,7 @@ export class RegistryResponseGenerator {
       this.mergeAllOfInto(merged, schema.allOf, 0);
       // Generate from merged schema (remove allOf to avoid infinite recursion)
       const { allOf: _, ...mergedWithoutAllOf } = merged;
-      return this.generateFromPath(mergedWithoutAllOf, path);
+      return this.generateValue(mergedWithoutAllOf);
     }
 
     // Priority 7: Generate based on type
@@ -480,16 +456,16 @@ export class RegistryResponseGenerator {
       case "string":
         return this.generateString(schema);
       case "array":
-        return this.generateArray(schema, path);
+        return this.generateArray(schema);
       case "object":
-        return this.generateObject(schema, path);
+        return this.generateObject(schema);
       default:
         // Infer from structure
         if (schema.properties || schema.additionalProperties) {
-          return this.generateObject(schema, path);
+          return this.generateObject(schema);
         }
         if (schema.items || schema.prefixItems) {
-          return this.generateArray(schema, path);
+          return this.generateArray(schema);
         }
         // When neither structural hint nor type is available, the
         // schema is effectively "anything". `null` is the safest
@@ -510,7 +486,7 @@ export class RegistryResponseGenerator {
    * (a24a21a, c3989a3, 71cd8d9, c3029dd, de04f68, cc7bf19, 4e4cdbf,
    * bdda84d) confirm the drift. The fix is to teach `effective*` to take
    * an optional registry for ref resolution, then delete this method
-   * and the `allOf` branch in `generateFromPath` that calls it. Do this
+   * and the `allOf` branch in `generateValue` that calls it. Do this
    * as its own PR; the blast radius is every allOf test in this file
    * plus the fuzz callers.
    */
@@ -698,7 +674,7 @@ export class RegistryResponseGenerator {
     }
   }
 
-  private generateArray(schema: Schema, path: PointerPath): unknown[] {
+  private generateArray(schema: Schema): unknown[] {
     // Schema bounds win over generator options. Options are defaults
     // for schemas that are silent; they are not overrides for schemas
     // that speak. When schema and option disagree, schema wins and the
@@ -723,38 +699,28 @@ export class RegistryResponseGenerator {
       for (let i = 0; i < schema.prefixItems.length && i < length; i++) {
         const item = schema.prefixItems[i];
         if (item === undefined) continue;
-        array.push(
-          this.generateFromPath(item, [...path, "prefixItems", String(i)]),
-        );
+        array.push(this.generateValue(item));
       }
     }
 
     // Generate remaining items
     if (schema.items && !Array.isArray(schema.items) && array.length < length) {
       for (let i = array.length; i < length; i++) {
-        array.push(
-          this.generateFromPath(schema.items, [...path, "items"]),
-        );
+        array.push(this.generateValue(schema.items));
       }
     }
 
     return array;
   }
 
-  private generateObject(
-    schema: Schema,
-    path: PointerPath,
-  ): Record<string, unknown> {
+  private generateObject(schema: Schema): Record<string, unknown> {
     const obj: Record<string, unknown> = {};
     const props = effectiveProperties(schema) ?? {};
 
     for (const name of effectiveRequired(schema)) {
       const propSchema = getOwn(props, name);
       if (!propSchema) continue;
-      obj[name] = this.generateFromPath(
-        propSchema,
-        [...path, "properties", name],
-      );
+      obj[name] = this.generateValue(propSchema);
     }
 
     // FIXME: Revisit optional property generation strategy. Optional
