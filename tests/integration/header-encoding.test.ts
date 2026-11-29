@@ -11,7 +11,6 @@ import { parseSpecFromFile } from "../../packages/openapi/mod.ts";
 import { MockServer } from "../../src/server/mod.ts";
 
 const SPEC = "./tests/specs/header-encoding.yaml";
-const serverTestOpts = { sanitizeOps: false, sanitizeResources: false };
 
 async function withServer(
   fn: (baseUrl: string) => Promise<void>,
@@ -41,7 +40,6 @@ function postUser(baseUrl: string, body: unknown): Promise<Response> {
 
 Deno.test({
   name: "diagnostic for a non-ASCII property name is reported, not a 500",
-  ...serverTestOpts,
   fn: async () => {
     await withServer(async (baseUrl) => {
       const response = await postUser(baseUrl, { name: "a", "名前": 1 });
@@ -66,7 +64,6 @@ Deno.test({
 
 Deno.test({
   name: "diagnostic for a property name with control characters is reported",
-  ...serverTestOpts,
   fn: async () => {
     await withServer(async (baseUrl) => {
       const response = await postUser(baseUrl, {
@@ -81,27 +78,33 @@ Deno.test({
         true,
         message,
       );
+      const body = await response.json();
+      assertEquals(body.steady.errors[0].message, decodeURIComponent(message));
     });
   },
 });
 
 Deno.test({
   name: "diagnostic quoting a non-ASCII value is reported",
-  ...serverTestOpts,
   fn: async () => {
     await withServer(async (baseUrl) => {
-      // Wrong type for 'name': the message may quote the received value.
-      const response = await postUser(baseUrl, { name: ["\u{1F600} 名前"] });
+      // A value outside an enum: the message quotes the received value.
+      const value = "\u{1F600} 名前";
+      const response = await postUser(baseUrl, { name: "a", role: value });
       assertEquals(response.status, 400);
       assertEquals(response.headers.get("X-Steady-Request-Valid"), "false");
-      assertEquals(response.headers.get("X-Steady-Error-1-Code"), "E3008");
+      assertEquals(response.headers.get("X-Steady-Error-1-Code"), "E3016");
+      const message = response.headers.get("X-Steady-Error-1-Message") ?? "";
+      assertEquals(/^[\x20-\x7e]*$/.test(message), true, message);
+      assertEquals(decodeURIComponent(message).includes(value), true, message);
+      const body = await response.json();
+      assertEquals(body.steady.errors[0].message, decodeURIComponent(message));
     });
   },
 });
 
 Deno.test({
   name: "routing diagnostic for a path with non-ASCII characters is reported",
-  ...serverTestOpts,
   fn: async () => {
     await withServer(async (baseUrl) => {
       const response = await fetch(`${baseUrl}/名前`);
@@ -116,7 +119,6 @@ Deno.test({
 
 Deno.test({
   name: "Location from the spec with non-ASCII characters is a valid URI",
-  ...serverTestOpts,
   fn: async () => {
     await withServer(async (baseUrl) => {
       const response = await fetch(`${baseUrl}/moved`, { redirect: "manual" });

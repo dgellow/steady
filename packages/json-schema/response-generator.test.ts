@@ -2,7 +2,8 @@
  * Tests for Response Generator (RegistryResponseGenerator)
  */
 
-import { assertEquals } from "@std/assert";
+import { assert, assertEquals, assertNotEquals } from "@std/assert";
+import { isPlainObject } from "@steady/json-pointer";
 import { assertInlineSnapshot } from "@std/testing/unstable-snapshot";
 import { FakeTime } from "@std/testing/time";
 import {
@@ -124,13 +125,10 @@ Deno.test("RegistryResponseGenerator - allOf should merge schemas", () => {
   const registry = createRegistry(schema);
   const generator = new RegistryResponseGenerator(registry);
 
-  const result = generator.generateFromSchema(schema) as Record<
-    string,
-    unknown
-  >;
+  const result = generator.generateFromSchema(schema);
 
   // Should have both name and age
-  assertEquals(typeof result, "object");
+  assert(isPlainObject(result), JSON.stringify(result));
   assertEquals("name" in result, true);
   assertEquals("age" in result, true);
 });
@@ -154,12 +152,9 @@ Deno.test("RegistryResponseGenerator - nested anyOf in object property", () => {
   const registry = createRegistry(schema);
   const generator = new RegistryResponseGenerator(registry);
 
-  const result = generator.generateFromSchema(schema) as Record<
-    string,
-    unknown
-  >;
+  const result = generator.generateFromSchema(schema);
 
-  assertEquals(typeof result, "object");
+  assert(isPlainObject(result), JSON.stringify(result));
   assertEquals(Array.isArray(result.data), true);
   assertEquals(typeof result.has_more, "boolean");
 
@@ -225,9 +220,9 @@ Deno.test("RegistryResponseGenerator - allOf with $ref resolves referenced schem
 
   const result = generator.generate(
     "#/components/schemas/FinancialTransaction",
-  ) as Record<string, unknown>;
+  );
 
-  assertEquals(typeof result, "object", "Result should be an object");
+  assert(isPlainObject(result), JSON.stringify(result));
 
   // Properties from the $ref'd BaseTransaction should be included
   assertEquals(
@@ -364,9 +359,9 @@ Deno.test("RegistryResponseGenerator - allOf with nested $ref-to-allOf flattens 
 
   const result = generator.generate(
     "#/components/schemas/FinancialTransaction",
-  ) as Record<string, unknown>;
+  );
 
-  assertEquals(typeof result, "object", "Result should be an object");
+  assert(isPlainObject(result), JSON.stringify(result));
 
   // Properties from CoreFields (nested via BaseTransaction.allOf)
   assertEquals(
@@ -517,6 +512,7 @@ Deno.test("SchemaRegistry - $id lookup requires exact match", () => {
       ExactUser: {
         $id: "User",
         type: "object",
+        required: ["source"],
         properties: { source: { type: "string", const: "exact" } },
       },
     },
@@ -524,6 +520,7 @@ Deno.test("SchemaRegistry - $id lookup requires exact match", () => {
       schemas: {
         Profile: {
           type: "object",
+          required: ["user"],
           properties: {
             user: { $ref: "User" },
           },
@@ -537,17 +534,11 @@ Deno.test("SchemaRegistry - $id lookup requires exact match", () => {
 
   const result = generator.generate(
     "#/components/schemas/Profile",
-  ) as Record<string, unknown>;
+  );
 
-  assertEquals(typeof result, "object");
-  if (result.user && typeof result.user === "object") {
-    const user = result.user as Record<string, unknown>;
-    assertEquals(
-      user.source,
-      "exact",
-      "$ref 'User' should resolve to schema with $id 'User'",
-    );
-  }
+  assert(isPlainObject(result), JSON.stringify(result));
+  assertEquals(registry.resolveRef("User")?.pointer, "#/$defs/ExactUser");
+  assertEquals(result.user, { source: "exact" });
 });
 
 Deno.test("SchemaRegistry - $id lookup does not do basename matching", () => {
@@ -558,6 +549,7 @@ Deno.test("SchemaRegistry - $id lookup does not do basename matching", () => {
       UserSchema: {
         $id: "https://example.com/schemas/User",
         type: "object",
+        required: ["name"],
         properties: { name: { type: "string", const: "should-not-resolve" } },
       },
     },
@@ -565,6 +557,7 @@ Deno.test("SchemaRegistry - $id lookup does not do basename matching", () => {
       schemas: {
         Profile: {
           type: "object",
+          required: ["user"],
           properties: {
             // This should NOT resolve - "User" != "https://example.com/schemas/User"
             user: { $ref: "User" },
@@ -579,18 +572,14 @@ Deno.test("SchemaRegistry - $id lookup does not do basename matching", () => {
 
   const result = generator.generate(
     "#/components/schemas/Profile",
-  ) as Record<string, unknown>;
+  );
 
-  assertEquals(typeof result, "object");
-  // user should NOT have resolved to UserSchema (no basename matching)
-  if (result.user && typeof result.user === "object") {
-    const user = result.user as Record<string, unknown>;
-    assertEquals(
-      user.name !== "should-not-resolve",
-      true,
-      "$ref 'User' should NOT resolve to schema with $id 'https://example.com/schemas/User'",
-    );
-  }
+  assert(isPlainObject(result), JSON.stringify(result));
+  // "User" is not "https://example.com/schemas/User": the reference does
+  // not resolve, and the value is not generated from UserSchema.
+  assertEquals(registry.resolveRef("User"), undefined);
+  assertEquals("user" in result, true);
+  assertNotEquals(result.user, { name: "should-not-resolve" });
 });
 
 Deno.test("RegistryResponseGenerator - nested anyOf in array items should not return null", () => {
@@ -708,9 +697,9 @@ Deno.test("RegistryResponseGenerator - nested anyOf in array items should not re
 
   const result = generator.generate(
     "#/components/schemas/Response",
-  ) as Record<string, unknown>;
+  );
 
-  assertEquals(typeof result, "object");
+  assert(isPlainObject(result), JSON.stringify(result));
   assertEquals(Array.isArray(result.output), true);
 
   const output = result.output as unknown[];

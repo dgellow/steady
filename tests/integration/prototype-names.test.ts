@@ -10,7 +10,6 @@ import { parseSpecFromFile } from "../../packages/openapi/mod.ts";
 import { MockServer } from "../../src/server/mod.ts";
 
 const SPEC = "./tests/specs/prototype-names.yaml";
-const serverTestOpts = { sanitizeOps: false, sanitizeResources: false };
 
 const INHERITED_NAMES = [
   "toString",
@@ -50,7 +49,6 @@ function codes(response: Response): string[] {
 
 Deno.test({
   name: "required fields named like Object.prototype members must be present",
-  ...serverTestOpts,
   fn: async () => {
     await withServer(async (baseUrl) => {
       const missing = await fetch(`${baseUrl}/json`, {
@@ -75,7 +73,6 @@ Deno.test({
 
 Deno.test({
   name: "JSON body: an undeclared inherited name is an additional property",
-  ...serverTestOpts,
   fn: async (t) => {
     await withServer(async (baseUrl) => {
       for (const name of INHERITED_NAMES) {
@@ -97,7 +94,6 @@ Deno.test({
 
 Deno.test({
   name: "urlencoded form: an undeclared inherited name is an additional field",
-  ...serverTestOpts,
   fn: async (t) => {
     await withServer(async (baseUrl) => {
       for (const name of INHERITED_NAMES) {
@@ -118,7 +114,6 @@ Deno.test({
 
 Deno.test({
   name: "multipart form: an undeclared inherited name is an additional field",
-  ...serverTestOpts,
   fn: async (t) => {
     await withServer(async (baseUrl) => {
       for (const name of INHERITED_NAMES) {
@@ -141,7 +136,6 @@ Deno.test({
 
 Deno.test({
   name: "deepObject query: an undeclared inherited name is an additional key",
-  ...serverTestOpts,
   fn: async (t) => {
     await withServer(async (baseUrl) => {
       for (const name of INHERITED_NAMES) {
