@@ -97,6 +97,16 @@ export function analyzeAllFailed(
   // it as one failure against the one failure inside the array would make
   // the two variants look equally close.
   const accepting = variantDetails.filter((v) => v.result.wrongType !== true);
+
+  // No variant accepts the type of the value: the request is wrong whichever
+  // variant was meant. Types are the SDK's responsibility, so this is a
+  // structural error, not an ambiguity. Null is not: a null that the
+  // schema does not allow stays context-dependent (E5001).
+  if (accepting.length === 0 && context.data !== null) {
+    const mismatch = typeMismatchOfAll(variantDetails, context);
+    if (mismatch) return mismatch;
+  }
+
   const candidates = accepting.length > 0 ? accepting : variantDetails;
   if (candidates.length === 1 && variantDetails.length > 1) {
     const detail = candidates[0];
@@ -119,6 +129,60 @@ export function analyzeAllFailed(
 
   // Step 3: No clear variant. Report E3012
   return reportAmbiguous(candidates, context);
+}
+
+/**
+ * One type mismatch for a value whose type no variant accepts: the
+ * variants' own type diagnostics at the value, merged. It keeps their
+ * code (which depends on where the value is: E3008 in a body, E3010 for
+ * an array item) and lists every type the variants accept. Null when a
+ * variant has no such diagnostic (it rejects the type through a nested
+ * composition the diagnostics do not show at this path).
+ */
+function typeMismatchOfAll(
+  variantDetails: VariantDetail[],
+  context: CompositionContext,
+): InterpretResult | null {
+  const path = context.path.join(".");
+  const types: string[] = [];
+  let first: Diagnostic | undefined;
+  for (const { result } of variantDetails) {
+    const mismatch = result.diagnostics.find((d) =>
+      d.requestPath === path && d.expected !== undefined &&
+      d.actual !== undefined
+    );
+    if (!mismatch) return null;
+    first ??= mismatch;
+    const expected = Array.isArray(mismatch.expected)
+      ? mismatch.expected
+      : [mismatch.expected];
+    for (const type of expected) {
+      const name = String(type);
+      if (!types.includes(name)) types.push(name);
+    }
+  }
+  if (!first) return null;
+
+  const actual = String(first.actual);
+  const diagnostic: Diagnostic = {
+    ...first,
+    specPointer: context.schemaPath,
+    message: `Expected type ${types.join(" or ")}, got ${actual}`,
+    expected: types,
+    attribution: {
+      confidence: 1.0,
+      reasoning: [
+        `None of the ${variantDetails.length} variants accepts a value of type ${actual}`,
+        `The variants accept: ${types.join(", ")}`,
+      ],
+    },
+  };
+  return {
+    diagnostics: [diagnostic],
+    structurallyValid: false,
+    structuralFailureCount: 1,
+    wrongType: true,
+  };
 }
 
 /**
