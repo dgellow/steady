@@ -65,4 +65,10 @@ export interface CompositionContext {
  */
 export interface SpecResolver {
   resolve(schemaPath: FragmentPointer): Schema;
+  /**
+   * The schema a `$ref` names (a URI reference, resolved against the
+   * document's base), or undefined. The `$ref` text is not a location:
+   * "#Named" names an `$anchor`.
+   */
+  resolveRef(ref: string): Schema | boolean | undefined;
 }

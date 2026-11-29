@@ -76,3 +76,15 @@ export {
   type ReportShapeProblem,
   type ShapeProblem,
 } from "./schema-shape.ts";
+
+// URI references and schema resources (`$id`, `$anchor`), the resolver
+export { type ReferenceResolution, resolveReferenceIn } from "./references.ts";
+export { DOCUMENT_BASE, SchemaResources } from "./schema-resources.ts";
+export {
+  formatUri,
+  parseUriReference,
+  removeDotSegments,
+  resolveUriReference,
+  splitFragment,
+  type UriParts,
+} from "./uri.ts";

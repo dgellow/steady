@@ -16,7 +16,7 @@
  */
 
 import type { Schema } from "@steady/json-schema";
-import { effectiveType, isObjectSchema } from "@steady/json-schema";
+import { effectiveType, isObjectSchema, isSchema } from "@steady/json-schema";
 import type { MediaTypeEssence } from "@steady/media-type";
 import {
   formatFragmentPointer,
@@ -75,6 +75,9 @@ export interface Spec {
    * Used to create a SpecResolver for the interpreter.
    */
   resolveSchema(schemaPath: string): Schema;
+
+  /** The schema a `$ref` names, or undefined (see `SpecResolver`). */
+  resolveReferencedSchema(ref: string): Schema | boolean | undefined;
 }
 
 /** A parameter definition resolved from the spec. */
@@ -160,6 +163,7 @@ export class DiagnosticEngine {
     this.router = router;
     this.specResolver = {
       resolve: (path) => this.spec.resolveSchema(path),
+      resolveRef: (ref) => this.spec.resolveReferencedSchema(ref),
     };
   }
 
@@ -967,13 +971,13 @@ function resolveFormatAxis(
   propSchema: unknown,
   resolver: SpecResolver,
 ): "object" | "array" {
-  if (!propSchema || typeof propSchema !== "object") return "array";
-  const schema = propSchema as Schema;
+  if (!isSchema(propSchema)) return "array";
+  const schema = propSchema;
 
   // Unresolved $ref: try to resolve via the spec resolver, otherwise
   // default to the object axis (most multipart complex props are objects).
-  if ("$ref" in schema && typeof schema.$ref === "string") {
-    const resolved = resolver.resolve(schema.$ref as FragmentPointer);
+  if (typeof schema.$ref === "string") {
+    const resolved = resolver.resolveRef(schema.$ref);
     if (resolved && typeof resolved !== "boolean") {
       return isObjectSchema(resolved) ? "object" : "array";
     }

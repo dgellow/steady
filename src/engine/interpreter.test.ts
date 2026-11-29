@@ -17,6 +17,9 @@ function makeResolver(schemas: Record<string, Schema>): SpecResolver {
       }
       return schema;
     },
+    resolveRef(ref: string): Schema | undefined {
+      return schemas[ref];
+    },
   };
 }
 
