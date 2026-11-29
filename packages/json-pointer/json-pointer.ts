@@ -126,6 +126,18 @@ export function formatPointer(segments: readonly string[]): string {
 }
 
 /**
+ * A segment as it appears in a `FragmentPointer`: RFC 6901 escapes, then
+ * "%" percent-encoded (RFC 6901, section 6: `#/c%25d` for "c%d").
+ * `parseFragmentPointer` percent-decodes, so this is what makes the two
+ * inverses. No other character is encoded: each decodes to itself, and a
+ * pointer shown in a diagnostic stays as the spec writes the name.
+ */
+export function escapeFragmentSegment(segment: string): string {
+  const escaped = escapeSegment(segment);
+  return escaped.includes("%") ? escaped.replaceAll("%", "%25") : escaped;
+}
+
+/**
  * Parse a `FragmentPointer` into a structured `PointerPath`.
  *
  * This is the "incoming boundary" function: use it once, at the point
@@ -179,18 +191,19 @@ export function readFragmentPointer(
  * sent in a response, printed to the terminal, looked up in the
  * registry).
  *
- * Segments are RFC 6901 escaped. Percent-encoding is not applied: our
- * `parseFragmentPointer` accepts both forms and most downstream tools
- * do the same.
+ * Segments are RFC 6901 escaped, and "%" is percent-encoded
+ * (`escapeFragmentSegment`), so `parseFragmentPointer` gives the path
+ * back for every path.
  *
  * Examples:
  *   []                        → "#"
  *   ["foo", "bar"]            → "#/foo/bar"
  *   ["a/b", "c~d"]            → "#/a~1b/c~0d"
+ *   ["c%d"]                   → "#/c%25d"
  */
 export function formatFragmentPointer(path: PointerPath): FragmentPointer {
   if (path.length === 0) return "#";
-  return `#${formatPointer(path)}`;
+  return `#/${path.map(escapeFragmentSegment).join("/")}`;
 }
 
 /** The outcome of looking up a path in a document. */

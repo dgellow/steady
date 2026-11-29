@@ -25,6 +25,7 @@ export function isJsonPointer(s: string): s is JsonPointer {
 }
 
 export {
+  escapeFragmentSegment,
   escapeSegment,
   exists,
   formatFragmentPointer,
