@@ -41,6 +41,14 @@ export {
 
 export { getOwn } from "./object.ts";
 
+export {
+  extendPath,
+  linkPath,
+  type PathLink,
+  pathOf,
+  ROOT,
+} from "./path-link.ts";
+
 export { type DocumentShape, inspectDocument } from "./document-shape.ts";
 
 /** Type guard: narrows unknown to Record<string, unknown> for plain objects. */
