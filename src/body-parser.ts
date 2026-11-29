@@ -13,6 +13,7 @@ import type { Diagnostic } from "./diagnostic.ts";
 import { getCode } from "./codes/registry.ts";
 import {
   type FormParserOptions,
+  type MalformedPart,
   parseFormData,
   parseUrlEncoded,
 } from "./form-parser.ts";
@@ -106,6 +107,9 @@ export async function parseRequestBody(
         maybeMediaType,
         formOptions,
       );
+      if (formResult.malformedParts.length > 0) {
+        return { diagnostics: formResult.malformedParts.map(malformedPart) };
+      }
       parsedBody = formResult.body;
       rawFormKeys = formResult.rawFormKeys;
     } else if (maybeMediaType && isJsonMediaType(maybeMediaType)) {
@@ -182,6 +186,31 @@ async function readBody(req: Request): Promise<string> {
 interface FormBodyResult {
   body: unknown;
   rawFormKeys: string[];
+  malformedParts: MalformedPart[];
+}
+
+/** E3021 for a multipart part that is not in the media type it is declared in. */
+function malformedPart(part: MalformedPart): Diagnostic {
+  const def = getCode("E3021");
+  return {
+    code: "E3021",
+    severity: def.severity,
+    category: def.category,
+    requestPath: `body.${part.name}`,
+    specPointer: "",
+    message:
+      `Part "${part.name}" is not valid ${part.mediaType}: ${part.reason}`,
+    expected: `valid ${part.mediaType}`,
+    attribution: {
+      confidence: 0.95,
+      reasoning: [
+        `The spec describes part "${part.name}" as ${part.mediaType}`,
+        `The body of the part could not be parsed as ${part.mediaType}`,
+      ],
+    },
+    suggestion:
+      `Send part "${part.name}" as ${part.mediaType} text, for example a JSON-serialized value`,
+  };
 }
 
 /**
@@ -204,7 +233,11 @@ async function parseFormBody(
     const formData = await req.formData();
     const rawFormKeys = [...formData.keys()];
     const parsed = await parseFormData(formData, parserOptions);
-    return { body: parsed.data, rawFormKeys };
+    return {
+      body: parsed.data,
+      rawFormKeys,
+      malformedParts: parsed.malformedParts,
+    };
   }
 
   // application/x-www-form-urlencoded
@@ -212,5 +245,5 @@ async function parseFormBody(
   const params = new URLSearchParams(body);
   const rawFormKeys = [...params.keys()];
   const parsed = parseUrlEncoded(body, parserOptions);
-  return { body: parsed.data, rawFormKeys };
+  return { body: parsed.data, rawFormKeys, malformedParts: [] };
 }

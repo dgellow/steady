@@ -134,7 +134,14 @@ export interface AnalyzeRequest {
   queryParams?: URLSearchParams;
   headers?: Record<string, string>;
   pathParams?: Record<string, string>;
+  /** The parsed body; undefined when none was sent. */
   body?: unknown;
+  /**
+   * A body was sent but could not be read as its media type; the body
+   * parser reported why (E3019, E3021). It is neither missing (E3005) nor
+   * a value to validate, so the body checks are skipped.
+   */
+  bodyUnreadable?: boolean;
   /** Effective query array format (already merged by caller). Defaults to "auto". */
   queryArrayFormat?: QueryArrayFormat;
   /** Effective query object format (already merged by caller). Defaults to "auto". */
@@ -496,7 +503,7 @@ export class DiagnosticEngine {
       method,
       essence ?? "application/json",
     );
-    if (bodyInfo) {
+    if (bodyInfo && request.bodyUnreadable !== true) {
       if (request.body === undefined) {
         // Body not provided. E3005 if required, skip validation otherwise
         if (bodyInfo.required) {
