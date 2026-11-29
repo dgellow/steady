@@ -19,15 +19,14 @@ import {
   formatFragmentPointer,
   type FragmentPointer,
   getOwn,
-  isFragmentPointer,
   isPlainObject,
   parseFragmentPointer,
   type PointerPath,
 } from "@steady/json-pointer";
 import { jsonEqual, jsonKey } from "./json-equal.ts";
-import { isSchema } from "./types.ts";
 import type { Schema } from "./types.ts";
-import type { SchemaRegistry } from "./schema-registry.ts";
+import { SchemaRegistry } from "./schema-registry.ts";
+import { DOCUMENT_BASE } from "./schema-resources.ts";
 
 // ── Output types ───────────────────────────────────────────────────
 
@@ -139,6 +138,12 @@ interface ValueContext {
 
 export class TreeValidator {
   private readonly registry?: SchemaRegistry;
+  /**
+   * Without a registry: one built for the schema being validated, on the
+   * first `$ref`, for the length of a `validate` call.
+   */
+  private localRegistry?: SchemaRegistry;
+  private localRoot?: Schema | boolean;
   private readonly direction?: "request" | "response";
 
   /**
@@ -191,8 +196,11 @@ export class TreeValidator {
     this.rootDepth = dataPath.length;
     this.depthReported = false;
     this.missingInProperty = [];
+    this.localRegistry = undefined;
+    this.localRoot = schema;
+    const base = this.registry?.baseOf(schemaPath) ?? DOCUMENT_BASE;
     try {
-      this.validateSchema(data, schema, path, dataPath, errors, schema, {});
+      this.validateSchema(data, schema, path, dataPath, errors, base, {});
     } finally {
       // Empty after a normal return. An exception can leave entries behind.
       this.activeRefs.clear();
@@ -219,7 +227,8 @@ export class TreeValidator {
 
   /**
    * Core recursive validation. Collects error nodes into `errors`.
-   * `rootSchema` is the top-level schema for $ref resolution.
+   * `base` is the base URI the schema's `$ref`s resolve against; it changes
+   * at an `$id` and at each `$ref` (JSON Schema 2020-12 Core, 8.2).
    *
    * `schemaPath` is the structured position inside the schema tree. It
    * is a `PointerPath`, not a `FragmentPointer`: new segments are
@@ -233,7 +242,7 @@ export class TreeValidator {
     schemaPath: PointerPath,
     dataPath: string[],
     errors: ValidationNode[],
-    rootSchema: Schema | boolean,
+    base: string,
     context: ValueContext,
   ): void {
     if (dataPath.length - this.rootDepth > MAX_VALIDATION_DEPTH) {
@@ -266,14 +275,19 @@ export class TreeValidator {
       return;
     }
 
+    // An $id starts a schema resource: the base URI inside it is its own.
+    // Which $id counts (none in an OpenAPI 3.0 document) is the index's to
+    // say.
+    if (typeof schema.$id === "string") {
+      base = this.resolver().baseInside(schema.$id, base);
+    }
+
     // $ref: resolve and validate. In JSON Schema 2020-12, sibling keywords
     // alongside $ref are valid and must be applied.
     if (schema.$ref) {
-      const target = this.followRef(schema.$ref, rootSchema);
+      const target = this.followRef(schema.$ref, base);
       if (target !== undefined) {
-        const refPath: PointerPath = isFragmentPointer(target.ref)
-          ? parseFragmentPointer(target.ref)
-          : schemaPath;
+        const refPath: PointerPath = parseFragmentPointer(target.pointer);
         if (typeof target.schema === "boolean") {
           this.validateSchema(
             data,
@@ -281,7 +295,7 @@ export class TreeValidator {
             refPath,
             dataPath,
             errors,
-            rootSchema,
+            target.base,
             context,
           );
         } else if (this.enterRef(target.schema, data, dataPath.length)) {
@@ -292,7 +306,7 @@ export class TreeValidator {
               refPath,
               dataPath,
               errors,
-              rootSchema,
+              target.base,
               context,
             );
           } finally {
@@ -312,7 +326,7 @@ export class TreeValidator {
           schemaPath,
           dataPath,
           errors,
-          rootSchema,
+          base,
           context,
         );
       }
@@ -327,7 +341,7 @@ export class TreeValidator {
         schemaPath,
         dataPath,
         errors,
-        rootSchema,
+        base,
         context,
       );
     }
@@ -338,7 +352,7 @@ export class TreeValidator {
         schemaPath,
         dataPath,
         errors,
-        rootSchema,
+        base,
         context,
       );
     }
@@ -349,7 +363,7 @@ export class TreeValidator {
         schemaPath,
         dataPath,
         errors,
-        rootSchema,
+        base,
         context,
       );
     }
@@ -364,7 +378,7 @@ export class TreeValidator {
         [...schemaPath, "not"],
         dataPath,
         innerErrors,
-        rootSchema,
+        base,
         context,
       );
       if (innerErrors.length === 0) {
@@ -425,7 +439,7 @@ export class TreeValidator {
           schemaPath,
           dataPath,
           errors,
-          rootSchema,
+          base,
           evaluatedProps,
           context,
         );
@@ -445,7 +459,7 @@ export class TreeValidator {
           schemaPath,
           dataPath,
           errors,
-          rootSchema,
+          base,
           evaluatedProps,
           context,
         );
@@ -498,7 +512,7 @@ export class TreeValidator {
         schemaPath,
         dataPath,
         errors,
-        rootSchema,
+        base,
       );
     }
   }
@@ -602,7 +616,7 @@ export class TreeValidator {
     schemaPath: PointerPath,
     dataPath: string[],
     errors: ValidationNode[],
-    rootSchema: Schema | boolean,
+    base: string,
     evaluatedProps: Set<string>,
     owner: ValueContext,
   ): void {
@@ -615,7 +629,7 @@ export class TreeValidator {
           [...schemaPath, "properties", propName],
           [...dataPath, propName],
           errors,
-          rootSchema,
+          base,
           { property: { name: propName, owner } },
         );
       }
@@ -630,7 +644,7 @@ export class TreeValidator {
     schemaPath: PointerPath,
     dataPath: string[],
     errors: ValidationNode[],
-    rootSchema: Schema | boolean,
+    base: string,
     evaluatedProps: Set<string>,
     owner: ValueContext,
   ): void {
@@ -656,7 +670,7 @@ export class TreeValidator {
           [...schemaPath, "additionalProperties"],
           [...dataPath, propName],
           errors,
-          rootSchema,
+          base,
           { property: { name: propName, owner } },
         );
       }
@@ -860,7 +874,7 @@ export class TreeValidator {
     schemaPath: PointerPath,
     dataPath: string[],
     errors: ValidationNode[],
-    rootSchema: Schema | boolean,
+    base: string,
   ): void {
     if (schema.minItems !== undefined && data.length < schema.minItems) {
       errors.push({
@@ -896,7 +910,7 @@ export class TreeValidator {
           [...schemaPath, "items"],
           [...dataPath, String(i)],
           errors,
-          rootSchema,
+          base,
           { arrayItem: true },
         );
       }
@@ -913,7 +927,7 @@ export class TreeValidator {
             [...schemaPath, "prefixItems", String(i)],
             [...dataPath, String(i)],
             errors,
-            rootSchema,
+            base,
             { arrayItem: true },
           );
         }
@@ -949,7 +963,7 @@ export class TreeValidator {
     schemaPath: PointerPath,
     dataPath: string[],
     errors: ValidationNode[],
-    rootSchema: Schema | boolean,
+    base: string,
     context: ValueContext,
   ): void {
     const variantResults: ValidationNode[] = [];
@@ -966,7 +980,7 @@ export class TreeValidator {
         variantPath,
         dataPath,
         variantErrors,
-        rootSchema,
+        base,
         context,
       );
 
@@ -1004,7 +1018,7 @@ export class TreeValidator {
     schemaPath: PointerPath,
     dataPath: string[],
     errors: ValidationNode[],
-    rootSchema: Schema | boolean,
+    base: string,
     context: ValueContext,
   ): void {
     const variantResults: ValidationNode[] = [];
@@ -1021,7 +1035,7 @@ export class TreeValidator {
         variantPath,
         dataPath,
         variantErrors,
-        rootSchema,
+        base,
         context,
       );
 
@@ -1056,7 +1070,7 @@ export class TreeValidator {
     schemaPath: PointerPath,
     dataPath: string[],
     errors: ValidationNode[],
-    rootSchema: Schema | boolean,
+    base: string,
     context: ValueContext,
   ): void {
     const childResults: ValidationNode[] = [];
@@ -1074,7 +1088,7 @@ export class TreeValidator {
         subPath,
         dataPath,
         subErrors,
-        rootSchema,
+        base,
         context,
       );
 
@@ -1105,9 +1119,9 @@ export class TreeValidator {
   // ── $ref resolution ──────────────────────────────────────────────
 
   /**
-   * Resolve a $ref, and keep resolving while the result is nothing but
-   * another $ref. Returns the first schema that says something, with the
-   * reference that names it.
+   * Resolve a $ref against `base`, and keep resolving while the result is
+   * nothing but another $ref. Returns the first schema that says
+   * something, where it is, and the base URI there.
    *
    * A loop instead of recursion: the length of such a chain is up to the
    * spec. `undefined` when a reference does not resolve, or when the chain
@@ -1117,24 +1131,37 @@ export class TreeValidator {
    */
   private followRef(
     ref: string,
-    rootSchema: Schema | boolean,
-  ): { schema: Schema | boolean; ref: string } | undefined {
-    let current = ref;
-    let seen: Set<string> | undefined;
-    for (;;) {
-      const resolved = this.resolveRef(current, rootSchema);
-      if (resolved === undefined) return undefined;
+    base: string,
+  ):
+    | { schema: Schema | boolean; pointer: FragmentPointer; base: string }
+    | undefined {
+    const resolver = this.resolver();
+    let current = resolver.resolveRef(ref, base);
+    let seen: Set<FragmentPointer> | undefined;
+    while (current !== undefined) {
+      const { raw } = current;
       if (
-        typeof resolved === "boolean" || typeof resolved.$ref !== "string" ||
-        Object.keys(resolved).length !== 1
+        typeof raw === "boolean" || typeof raw.$ref !== "string" ||
+        Object.keys(raw).length !== 1
       ) {
-        return { schema: resolved, ref: current };
+        return { schema: raw, pointer: current.pointer, base: current.base };
       }
-      seen ??= new Set([ref]);
-      if (seen.has(resolved.$ref)) return undefined;
-      seen.add(resolved.$ref);
-      current = resolved.$ref;
+      seen ??= new Set();
+      if (seen.has(current.pointer)) return undefined;
+      seen.add(current.pointer);
+      current = resolver.resolveRef(raw.$ref, current.base);
     }
+    return undefined;
+  }
+
+  /**
+   * The registry references resolve through: the one given, or one built
+   * for the schema of this `validate` call.
+   */
+  private resolver(): SchemaRegistry {
+    if (this.registry) return this.registry;
+    this.localRegistry ??= SchemaRegistry.fromSpec(this.localRoot ?? {});
+    return this.localRegistry;
   }
 
   /**
@@ -1168,49 +1195,6 @@ export class TreeValidator {
     if (active === undefined) return;
     active.pop();
     if (active.length === 0) this.activeRefs.delete(schema);
-  }
-
-  private resolveRef(
-    ref: string,
-    rootSchema: Schema | boolean,
-  ): Schema | boolean | undefined {
-    // Try local resolution first (for in-schema refs like #/$defs/X)
-    const local = this.resolveRefLocally(ref, rootSchema);
-    if (local !== undefined) return local;
-
-    // Fall back to registry (for document-level refs like #/components/schemas/X)
-    if (this.registry) {
-      const result = this.registry.resolveRef(ref);
-      return result?.raw;
-    }
-
-    return undefined;
-  }
-
-  /**
-   * Resolve a $ref by navigating within the given rootSchema.
-   * Returns undefined if the ref can't be resolved locally.
-   */
-  private resolveRefLocally(
-    ref: string,
-    rootSchema: Schema | boolean,
-  ): Schema | undefined {
-    if (!ref.startsWith("#/")) return undefined;
-
-    const pointer = ref.slice(1); // Strip "#"
-    const segments = pointer.split("/").slice(1); // Split and drop empty first
-
-    let current: unknown = rootSchema;
-    for (const segment of segments) {
-      const unescaped = segment.replace(/~1/g, "/").replace(/~0/g, "~");
-      if (!isPlainObject(current)) return undefined;
-      current = current[unescaped];
-    }
-
-    if (isSchema(current)) {
-      return current;
-    }
-    return undefined;
   }
 }
 

@@ -1,4 +1,5 @@
 import { assertEquals } from "@std/assert";
+import { DOCUMENT_BASE } from "@steady/json-schema";
 import { resolveReference } from "./references.ts";
 
 const document = {
@@ -13,11 +14,13 @@ Deno.test("resolveReference: a JSON Pointer fragment into the document", () => {
     found: true,
     path: ["components", "schemas", "User"],
     value: { type: "object" },
+    base: DOCUMENT_BASE,
   });
   assertEquals(resolveReference(document, "#/components/schemas/a~1b"), {
     found: true,
     path: ["components", "schemas", "a/b"],
     value: { type: "string" },
+    base: DOCUMENT_BASE,
   });
   assertEquals(resolveReference(document, "#").found, true);
 });

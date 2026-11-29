@@ -335,6 +335,11 @@ export class OpenAPISpec {
    * Resolve any $ref in the spec. Works for schemas, parameters,
    * responses, headers, examples, or any other referenceable object.
    */
+  /** The schema a schema `$ref` names, against the document's base URI. */
+  resolveReferencedSchema(ref: string): Schema | boolean | undefined {
+    return this.registry.resolveRef(ref)?.raw;
+  }
+
   resolveRef(ref: string): unknown {
     const result = this.registry.resolveRef(ref);
     if (result) return result.raw;
@@ -405,14 +410,12 @@ export class OpenAPISpec {
   ): { schema: Schema | null; schemaPath: FragmentPointer | null } {
     if (!rawSchema) return { schema: null, schemaPath: null };
 
-    // If schema is a $ref, resolve through the registry
+    // A $ref: the schema it names, located where it is. The $ref text is
+    // not a location ("#Named" names an $anchor).
     if (isReference(rawSchema)) {
-      const resolved = this.resolveRef(rawSchema.$ref);
-      if (isSchema(resolved)) {
-        const schemaPath: FragmentPointer = isFragmentPointer(rawSchema.$ref)
-          ? rawSchema.$ref
-          : inlinePointer;
-        return { schema: resolved, schemaPath };
+      const target = this.registry.resolveRef(rawSchema.$ref);
+      if (target && isSchema(target.raw)) {
+        return { schema: target.raw, schemaPath: target.pointer };
       }
       return { schema: null, schemaPath: null };
     }

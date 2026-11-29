@@ -13,7 +13,7 @@ import type {
   Schema,
   SchemaRegistry,
 } from "@steady/json-schema";
-import { isFragmentPointer, isPlainObject } from "@steady/json-pointer";
+import { isPlainObject } from "@steady/json-pointer";
 import type { Logger } from "../logging/logger.ts";
 import type { Diagnostic } from "../diagnostic.ts";
 import type { DiagnosticCollector } from "../diagnostics/collector.ts";
@@ -365,18 +365,10 @@ function generateFromSchemaObject(
   schema: Schema | ReferenceObject,
   generatorOptions: GenerateOptions,
 ): unknown {
-  const generator = new RegistryResponseGenerator(registry, generatorOptions);
-
-  // If schema is a $ref, resolve and generate via the registry
-  if (
-    "$ref" in schema && typeof schema.$ref === "string" &&
-    isFragmentPointer(schema.$ref)
-  ) {
-    return generator.generate(schema.$ref);
-  }
-
-  // Inline schema: generate directly
-  return generator.generateFromSchema(schema);
+  // A $ref is resolved by the generator, as any reference: its text is
+  // not a location ("#Named" names an $anchor).
+  return new RegistryResponseGenerator(registry, generatorOptions)
+    .generateFromSchema(schema);
 }
 
 /**

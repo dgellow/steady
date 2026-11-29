@@ -36,9 +36,12 @@ import {
 } from "@steady/json-pointer";
 import {
   CONDITIONAL_KEYWORDS,
+  DOCUMENT_BASE,
   jsonEqual,
   jsonKey,
   REGEX_KEYWORDS,
+  resolveReferenceIn,
+  type SchemaResources,
 } from "@steady/json-schema";
 import type { Diagnostic, DiagnosticDisplay } from "../diagnostic.ts";
 import { type ECode, getCode, hasCode } from "../codes/registry.ts";
@@ -111,7 +114,13 @@ export function analyzeSpec(
   timer?.start("refs");
   diagnostics.push(...checkRefSiblings(spec, walkResult.refs));
   timer?.start("refs-unresolved");
-  diagnostics.push(...checkUnresolvedRefs(spec, walkResult.refs));
+  diagnostics.push(
+    ...checkUnresolvedRefs(
+      spec,
+      walkResult.refs,
+      walkResult.docIndex.resources,
+    ),
+  );
   timer?.stop("refs-unresolved");
   timer?.start("refs-circular");
   diagnostics.push(...checkCircularRefs(walkResult.refs, spec));
@@ -1157,17 +1166,23 @@ function checkRefSiblings(
 function checkUnresolvedRefs(
   spec: OpenAPIRaw,
   refs: RefInfo[],
+  resources: SchemaResources,
 ): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
   // Large specs make thousands of references to a few thousand targets;
-  // each target is resolved once.
+  // each target is resolved once. A reference is resolved against the base
+  // URI where it is (an $id changes it), so the base is part of the key.
   const resolutions = new Map<string, ReferenceResolution>();
 
+  const nested = resources.hasNested;
   for (const info of refs) {
-    let resolution = resolutions.get(info.ref);
+    const base = nested ? resources.baseOf(info.pointer) : DOCUMENT_BASE;
+    // Without nested resources the base is the same everywhere.
+    const key = nested ? `${base} ${info.ref}` : info.ref;
+    let resolution = resolutions.get(key);
     if (resolution === undefined) {
-      resolution = resolveReference(spec, info.ref);
-      resolutions.set(info.ref, resolution);
+      resolution = resolveReferenceIn(spec, resources, info.ref, base);
+      resolutions.set(key, resolution);
     }
     if (!resolution.found) {
       diagnostics.push(unresolvedRefDiagnostic(info, resolution));

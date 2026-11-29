@@ -5,8 +5,12 @@
  * Schema define count: an `$anchor` or a `$ref` inside an example is data.
  */
 
-import { formatLink, type FragmentPointer } from "@steady/json-pointer";
-import type { DocIndex } from "@steady/json-schema";
+import {
+  formatLink,
+  type FragmentPointer,
+  isPlainObject as isObject,
+} from "@steady/json-pointer";
+import { type DocIndex, SchemaResources } from "@steady/json-schema";
 import { type DocumentVisitor, walkDocument } from "./document-walk.ts";
 
 /**
@@ -17,8 +21,12 @@ export function indexDocument(
   document: unknown,
   also: DocumentVisitor = {},
 ): DocIndex {
-  const anchors = new Map<string, FragmentPointer>();
-  const ids = new Map<string, FragmentPointer>();
+  const resources = new SchemaResources();
+  // $id and $anchor are JSON Schema 2020-12 keywords. A 3.0 Schema Object
+  // has neither, so in a 3.0 document they are unknown keywords.
+  const schemaIdentifiers = isObject(document) &&
+    typeof document.openapi === "string" &&
+    !document.openapi.startsWith("3.0");
   const refs = new Set<string>();
   const edges = new Map<FragmentPointer, Set<string>>();
   let pointerCount = 0;
@@ -38,15 +46,18 @@ export function indexDocument(
     },
     schema(schema, at) {
       pointerCount++;
-      if (typeof schema.$anchor === "string") {
-        anchors.set(schema.$anchor, formatLink(at));
-      }
-      if (typeof schema.$id === "string") {
-        ids.set(schema.$id, formatLink(at));
+      if (schemaIdentifiers) {
+        // $id first: an $anchor beside it belongs to the resource it starts.
+        if (typeof schema.$id === "string") {
+          resources.addId(formatLink(at), schema.$id);
+        }
+        if (typeof schema.$anchor === "string") {
+          resources.addAnchor(formatLink(at), schema.$anchor);
+        }
       }
       return also.schema?.(schema, at);
     },
   });
 
-  return { anchors, ids, refs, edges, pointerCount };
+  return { resources, refs, edges, pointerCount };
 }

@@ -62,6 +62,10 @@ class StubSpec implements Spec {
   resolveSchema(schemaPath: string): Schema {
     return this.schemas.get(schemaPath) ?? {};
   }
+
+  resolveReferencedSchema(ref: string): Schema | undefined {
+    return this.schemas.get(ref);
+  }
 }
 
 /**

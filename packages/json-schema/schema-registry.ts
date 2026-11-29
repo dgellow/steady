@@ -16,12 +16,13 @@ import {
   formatLink,
   type FragmentPointer,
   getOwn,
-  isFragmentPointer,
   isPlainObject,
   resolve as resolvePointer,
   ROOT,
 } from "@steady/json-pointer";
 import { walkSchema } from "./schema-walk.ts";
+import { DOCUMENT_BASE, SchemaResources } from "./schema-resources.ts";
+import { resolveReferenceIn } from "./references.ts";
 import {
   effectiveProperties,
   effectiveRequired,
@@ -32,10 +33,8 @@ import type { GenerateOptions, Schema } from "./types.ts";
 
 /** Index built from a single walk of the spec. All consumers share this. */
 export interface DocIndex {
-  /** Map of $anchor value to fragment pointer. */
-  anchors: Map<string, FragmentPointer>;
-  /** Map of $id value to fragment pointer. */
-  ids: Map<string, FragmentPointer>;
+  /** Schema resources (`$id`) and anchors (`$anchor`), by base URI. */
+  resources: SchemaResources;
   /** All unique $ref values found in the spec. */
   refs: Set<string>;
   /** Fragment pointer -> set of $ref targets. */
@@ -66,6 +65,11 @@ export class SchemaRegistry {
   readonly docIndex: DocIndex;
   /** Cached processed schemas by pointer */
   private cache = new Map<FragmentPointer, RegistrySchema>();
+  /** Resolved references, by base URI, then by `$ref`. */
+  private references = new Map<
+    string,
+    Map<string, (RegistrySchema & { base: string }) | undefined>
+  >();
   /** Base URI for resolution */
   readonly baseUri: string;
 
@@ -98,8 +102,7 @@ export class SchemaRegistry {
    * OpenAPI document is indexed by `indexDocument` in @steady/openapi.
    */
   private static extractDocIndex(spec: unknown): DocIndex {
-    const anchors = new Map<string, FragmentPointer>();
-    const ids = new Map<string, FragmentPointer>();
+    const resources = new SchemaResources();
     const refs = new Set<string>();
     const edges = new Map<FragmentPointer, Set<string>>();
     let pointerCount = 0;
@@ -111,10 +114,11 @@ export class SchemaRegistry {
       const hasRef = typeof schema.$ref === "string";
       if (!hasAnchor && !hasId && !hasRef) return;
       const pointer = formatLink(at);
+      // $id first: an $anchor beside it belongs to the resource it starts.
+      if (typeof schema.$id === "string") resources.addId(pointer, schema.$id);
       if (typeof schema.$anchor === "string") {
-        anchors.set(schema.$anchor, pointer);
+        resources.addAnchor(pointer, schema.$anchor);
       }
-      if (typeof schema.$id === "string") ids.set(schema.$id, pointer);
       if (typeof schema.$ref === "string") {
         refs.add(schema.$ref);
         const targets = edges.get(pointer);
@@ -123,7 +127,7 @@ export class SchemaRegistry {
       }
     });
 
-    return { anchors, ids, refs, edges, pointerCount };
+    return { resources, refs, edges, pointerCount };
   }
 
   /**
@@ -173,51 +177,56 @@ export class SchemaRegistry {
     return schema;
   }
 
-  /**
-   * Resolve a $ref, following the reference chain.
-   * Handles both internal (#/...) and anchor ($anchor) references.
-   */
-  resolveRef(ref: string): RegistrySchema | undefined {
-    // Handle JSON Pointer references (e.g., "#/components/schemas/User")
-    if (isFragmentPointer(ref)) {
-      return this.get(ref);
-    }
+  /** The base URI at a location of the document. */
+  baseOf(pointer: FragmentPointer): string {
+    return this.docIndex.resources.baseOf(pointer);
+  }
 
-    // At this point, ref is a bare string (not starting with #)
-    // Try $anchor lookup first (e.g., "myAnchor")
-    const anchorSchema = this.findAnchor(ref);
-    if (anchorSchema) {
-      return anchorSchema;
-    }
-
-    // Handle $id references (e.g., "schema://example.com/user")
-    const idSchema = this.findById(ref);
-    if (idSchema) {
-      return idSchema;
-    }
-
-    return undefined;
+  /** The base URI inside a schema with `$id: id` (`SchemaResources`). */
+  baseInside(id: string, base: string): string {
+    return this.docIndex.resources.baseInside(id, base);
   }
 
   /**
-   * Find a schema by $anchor value. O(1) via pre-computed index.
+   * Resolve a schema `$ref`, a URI reference, against `base`: the base URI
+   * of the schema that holds it (`baseOf` its location, or the base the
+   * caller carries). The target is a resource of the document and, after
+   * "#", a JSON Pointer from the resource root or an `$anchor` in it. The
+   * result carries the base URI at the target, against which references
+   * inside it resolve. Undefined when the target is not in the document or
+   * is not a schema.
    */
-  private findAnchor(anchor: string): RegistrySchema | undefined {
-    const pointer = this.docIndex.anchors.get(anchor);
-    if (pointer === undefined) return undefined;
-    return this.get(pointer);
+  resolveRef(
+    ref: string,
+    base: string = DOCUMENT_BASE,
+  ): (RegistrySchema & { base: string }) | undefined {
+    // Validation and generation follow the same references on every
+    // request; the document does not change, so each is resolved once.
+    let byRef = this.references.get(base);
+    if (byRef === undefined) {
+      byRef = new Map();
+      this.references.set(base, byRef);
+    }
+    if (byRef.has(ref)) return byRef.get(ref);
+    const target = this.resolveRefOnce(ref, base);
+    byRef.set(ref, target);
+    return target;
   }
 
-  /**
-   * Find a schema by $id value (exact match only). O(1) via pre-computed index.
-   *
-   * Per JSON Schema spec, $ref values are resolved as URI-references against
-   * the base URI. We only match schemas whose $id exactly equals the reference.
-   */
-  private findById(id: string): RegistrySchema | undefined {
-    const pointer = this.docIndex.ids.get(id);
-    if (pointer === undefined) return undefined;
-    return this.get(pointer);
+  private resolveRefOnce(
+    ref: string,
+    base: string,
+  ): (RegistrySchema & { base: string }) | undefined {
+    const resolution = resolveReferenceIn(
+      this.spec,
+      this.docIndex.resources,
+      ref,
+      base,
+    );
+    if (!resolution.found) return undefined;
+    const schema = this.get(formatFragmentPointer(resolution.path));
+    if (!schema) return undefined;
+    return { ...schema, base: resolution.base };
   }
 
   /**
@@ -265,7 +274,7 @@ const MS_PER_YEAR = 365 * 24 * 60 * 60 * 1000;
 const GENERATED_INSTANTS_END = Date.UTC(2026, 0, 1);
 
 export class RegistryResponseGenerator {
-  private visited = new Set<string>();
+  private visited = new Set<FragmentPointer>();
   private initialSeed: number;
   private seed: number;
   private arrayMin: number;
@@ -309,23 +318,30 @@ export class RegistryResponseGenerator {
     // Reset RNG state for deterministic output per-call
     this.seed = this.initialSeed;
     this.visited.clear();
-    return this.generateValue(schema.raw);
+    return this.generateValue(schema.raw, this.registry.baseOf(pointer));
   }
 
   /**
    * Generate data from a schema object that is not looked up in the
-   * registry (an inline schema). Its `$ref`s are resolved through the
-   * registry.
+   * registry (an inline schema, at an OpenAPI position outside any schema
+   * resource). Its `$ref`s are resolved through the registry, against the
+   * document's base URI.
    */
   generateFromSchema(schema: Schema | boolean): unknown {
-    return this.generateValue(schema);
+    return this.generateValue(schema, DOCUMENT_BASE);
   }
 
-  /** Recursive engine. */
-  private generateValue(schema: Schema | boolean): unknown {
+  /**
+   * Recursive engine. `base` is the base URI the schema's `$ref`s resolve
+   * against; it changes at an `$id` and at a `$ref`.
+   */
+  private generateValue(schema: Schema | boolean, base: string): unknown {
     // Handle boolean schemas
     if (typeof schema === "boolean") {
       return schema ? {} : null;
+    }
+    if (typeof schema.$id === "string") {
+      base = this.registry.baseInside(schema.$id, base);
     }
 
     // Handle $ref - use registry to resolve
@@ -340,16 +356,15 @@ export class RegistryResponseGenerator {
       // A reference whose target is another reference is followed in
       // this loop, not by recursion: the length of such a chain is up to
       // the spec.
-      const hops: string[] = [];
+      //
+      // A target is known by where it is: the same $ref text names
+      // different schemas under different base URIs.
+      const hops: FragmentPointer[] = [];
       let target: Schema | boolean = schema;
+      let targetBase = base;
       let next: string | undefined = ref;
       let dead = false;
       while (next !== undefined) {
-        if (this.visited.has(next)) {
-          dead = true;
-          break;
-        }
-
         // Resolve via registry. A reference that does not resolve here
         // survived to generation time without being caught at startup
         // (E1004), which indicates a loader bug rather than a spec
@@ -359,20 +374,21 @@ export class RegistryResponseGenerator {
         // FIXME: the generator has no logger injected. When a logger
         // is threaded through, emit a warning here naming the bad ref
         // so the loader bug surfaces instead of being silently swallowed.
-        const resolved = this.registry.resolveRef(next);
-        if (!resolved) {
+        const resolved = this.registry.resolveRef(next, targetBase);
+        if (!resolved || this.visited.has(resolved.pointer)) {
           dead = true;
           break;
         }
 
-        this.visited.add(next);
-        hops.push(next);
+        this.visited.add(resolved.pointer);
+        hops.push(resolved.pointer);
         target = resolved.raw;
+        targetBase = resolved.base;
         next = typeof target === "boolean" ? undefined : target.$ref;
       }
 
       try {
-        return dead ? null : this.generateValue(target);
+        return dead ? null : this.generateValue(target, targetBase);
       } finally {
         for (const hop of hops) this.visited.delete(hop);
       }
@@ -428,22 +444,22 @@ export class RegistryResponseGenerator {
       );
       const first = nonNullOptions[0] ?? schema.anyOf[0];
       if (first === undefined) return {};
-      return this.generateValue(first);
+      return this.generateValue(first, base);
     }
 
     if (schema.oneOf?.length) {
       const first = schema.oneOf[0];
       if (first === undefined) return {};
-      return this.generateValue(first);
+      return this.generateValue(first, base);
     }
 
     if (schema.allOf?.length) {
       // Merge all subschemas into one combined schema, then generate from it
       const merged: Schema = {};
-      this.mergeAllOfInto(merged, schema.allOf, 0);
+      this.mergeAllOfInto(merged, schema.allOf, 0, base);
       // Generate from merged schema (remove allOf to avoid infinite recursion)
       const { allOf: _, ...mergedWithoutAllOf } = merged;
-      return this.generateValue(mergedWithoutAllOf);
+      return this.generateValue(mergedWithoutAllOf, base);
     }
 
     // Priority 7: Generate based on type
@@ -461,16 +477,16 @@ export class RegistryResponseGenerator {
       case "string":
         return this.generateString(schema);
       case "array":
-        return this.generateArray(schema);
+        return this.generateArray(schema, base);
       case "object":
-        return this.generateObject(schema);
+        return this.generateObject(schema, base);
       default:
         // Infer from structure
         if (schema.properties || schema.additionalProperties) {
-          return this.generateObject(schema);
+          return this.generateObject(schema, base);
         }
         if (schema.items || schema.prefixItems) {
-          return this.generateArray(schema);
+          return this.generateArray(schema, base);
         }
         // When neither structural hint nor type is available, the
         // schema is effectively "anything". `null` is the safest
@@ -499,6 +515,7 @@ export class RegistryResponseGenerator {
     merged: Schema,
     members: ReadonlyArray<Schema | boolean>,
     depth: number,
+    base: string,
   ): void {
     if (depth > 10) return; // guard against pathological specs
 
@@ -508,7 +525,10 @@ export class RegistryResponseGenerator {
       // Resolve $ref to get the actual schema
       let resolved: Schema = subSchema;
       if (subSchema.$ref) {
-        const refResult = this.registry.resolveRef(subSchema.$ref);
+        // The merged schema is generated with the allOf's base, so a
+        // relative $ref inside a member that sits in another resource is
+        // read against the allOf's base. No corpus spec has an $id.
+        const refResult = this.registry.resolveRef(subSchema.$ref, base);
         if (refResult && typeof refResult.raw !== "boolean") {
           resolved = refResult.raw;
         }
@@ -530,7 +550,7 @@ export class RegistryResponseGenerator {
       Object.assign(merged, rest);
 
       if (allOf) {
-        this.mergeAllOfInto(merged, allOf, depth + 1);
+        this.mergeAllOfInto(merged, allOf, depth + 1, base);
       }
       if (properties) {
         merged.properties = merged.properties
@@ -686,7 +706,7 @@ export class RegistryResponseGenerator {
     }
   }
 
-  private generateArray(schema: Schema): unknown[] {
+  private generateArray(schema: Schema, base: string): unknown[] {
     // Schema bounds win over generator options. Options are defaults
     // for schemas that are silent; they are not overrides for schemas
     // that speak. When schema and option disagree, schema wins and the
@@ -711,28 +731,31 @@ export class RegistryResponseGenerator {
       for (let i = 0; i < schema.prefixItems.length && i < length; i++) {
         const item = schema.prefixItems[i];
         if (item === undefined) continue;
-        array.push(this.generateValue(item));
+        array.push(this.generateValue(item, base));
       }
     }
 
     // Generate remaining items
     if (schema.items && !Array.isArray(schema.items) && array.length < length) {
       for (let i = array.length; i < length; i++) {
-        array.push(this.generateValue(schema.items));
+        array.push(this.generateValue(schema.items, base));
       }
     }
 
     return array;
   }
 
-  private generateObject(schema: Schema): Record<string, unknown> {
+  private generateObject(
+    schema: Schema,
+    base: string,
+  ): Record<string, unknown> {
     const obj: Record<string, unknown> = {};
     const props = effectiveProperties(schema) ?? {};
 
     for (const name of effectiveRequired(schema)) {
       const propSchema = getOwn(props, name);
       if (!propSchema) continue;
-      obj[name] = this.generateValue(propSchema);
+      obj[name] = this.generateValue(propSchema, base);
     }
 
     // FIXME: Revisit optional property generation strategy. Optional
