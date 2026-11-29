@@ -26,6 +26,7 @@ import {
 } from "../streaming.ts";
 import {
   APPLICATION_JSON,
+  essenceMatches,
   getMediaType,
   isJsonMediaType,
   isMediaRange,
@@ -38,9 +39,13 @@ import {
   encodeHeaderTextWithin,
   encodeUriReference,
 } from "../http-header.ts";
+import { writeBody, writerRank } from "../body-writer.ts";
 
 /** Location of a redirect whose spec gives none (E1017). */
 const SYNTHETIC_LOCATION = "/_x-steady/redirected";
+
+/** The Accept of a request that has none: any media type. */
+const ANY_MEDIA_TYPE: readonly AcceptEntry[] = parseAccept("*/*").entries;
 
 /**
  * Whether the client accepts a JSON body: application/json is acceptable
@@ -72,6 +77,8 @@ export function generateResponseFromObject(
   body?: unknown;
   minimal?: boolean;
   nullBodyStripped?: boolean;
+  /** A structured body sent as JSON text in a media type that is not JSON. */
+  serializedAsJson?: boolean;
 } {
   const registry = specDoc.registry;
   const { status } = selected;
@@ -110,19 +117,29 @@ export function generateResponseFromObject(
     // must always return something. When no parseable keys exist,
     // selectedContentType stays undefined and we default to application/json
     // below.
+    // A request without Accept accepts any media type (RFC 9110, section
+    // 12.5.1). Among the types the client weighs alike, the one Steady can
+    // write a structured value in comes first (`writerRank`): the order of
+    // a `content` map means nothing in OpenAPI.
     let selectedContentType: string | undefined = contentKeys[0];
     let responseContentType: string | undefined;
-    const negotiated = negotiateMediaType(accept, contentEssences);
+    const negotiated = negotiateMediaType(
+      requestAcceptHeader === null ? ANY_MEDIA_TYPE : accept,
+      contentEssences,
+      writerRank,
+    );
     if (negotiated) {
       selectedContentType = contentKeys[negotiated.index];
       const selectedEssence = contentEssences[negotiated.index];
-      // When the spec key is a range (e.g. */*) but the client asked for a
-      // specific type, respond with the client's type, not the range.
-      if (
-        selectedEssence !== undefined && isMediaRange(selectedEssence) &&
-        !isMediaRange(negotiated.range)
-      ) {
-        responseContentType = negotiated.range;
+      // When the spec key is a range (e.g. */*), the response still needs
+      // a concrete type: the client's, when it asked for one; else JSON,
+      // when the range covers it.
+      if (selectedEssence !== undefined && isMediaRange(selectedEssence)) {
+        if (!isMediaRange(negotiated.range)) {
+          responseContentType = negotiated.range;
+        } else if (essenceMatches(APPLICATION_JSON, selectedEssence)) {
+          responseContentType = APPLICATION_JSON;
+        }
       }
     }
 
@@ -256,42 +273,38 @@ export function generateResponseFromObject(
     nullBodyStripped = true;
   }
 
-  // Serialize body according to content type.
-  // JSON content types get JSON.stringify; everything else (octet-stream,
-  // text/plain, etc.) gets the raw value as a string.
+  // Write the body in the media type it is sent as (`writeBody`).
   let bodyString: string | null = null;
+  let serializedAsJson = false;
   if (body !== null) {
     const essence = contentType ? getMediaType(contentType) : null;
-
-    if (essence && isJsonMediaType(essence)) {
-      try {
-        bodyString = JSON.stringify(body, null, 2);
-      } catch (error) {
-        // Handle non-serializable values (circular refs, BigInt, etc.)
-        const errorMessage = error instanceof Error
-          ? error.message
-          : "Unknown serialization error";
-        logger.warning(
-          `Failed to serialize response body: ${errorMessage}`,
-          {
-            hint:
-              "Response contains non-serializable values (circular references, BigInt, etc.)",
-          },
-        );
-        bodyString = JSON.stringify(
-          {
-            error: "Response serialization failed",
-            reason: errorMessage,
-            hint:
-              "The generated response contains non-serializable values (circular references, BigInt, etc.)",
-          },
-          null,
-          2,
-        );
-        headers.set(HEADERS.SERIALIZATION_ERROR, "true");
-      }
-    } else {
-      bodyString = String(body);
+    try {
+      const written = writeBody(body, essence);
+      bodyString = written.text;
+      serializedAsJson = written.asJson;
+    } catch (error) {
+      // Handle non-serializable values (circular refs, BigInt, etc.)
+      const errorMessage = error instanceof Error
+        ? error.message
+        : "Unknown serialization error";
+      logger.warning(
+        `Failed to serialize response body: ${errorMessage}`,
+        {
+          hint:
+            "Response contains non-serializable values (circular references, BigInt, etc.)",
+        },
+      );
+      bodyString = JSON.stringify(
+        {
+          error: "Response serialization failed",
+          reason: errorMessage,
+          hint:
+            "The generated response contains non-serializable values (circular references, BigInt, etc.)",
+        },
+        null,
+        2,
+      );
+      headers.set(HEADERS.SERIALIZATION_ERROR, "true");
     }
   }
 
@@ -306,6 +319,7 @@ export function generateResponseFromObject(
     body,
     minimal,
     nullBodyStripped,
+    serializedAsJson,
   };
 }
 

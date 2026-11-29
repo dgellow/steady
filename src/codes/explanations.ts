@@ -664,6 +664,27 @@ const EXPLANATIONS: Record<ECode, Explanation> = {
     seeAlso: ["E3014"],
   },
 
+  E1029: {
+    description:
+      "A response declares an object or array body (by its schema or its\n" +
+      "example) for a media type Steady has no writer for. Steady writes\n" +
+      "structured bodies in JSON and YAML. In any other media type it\n" +
+      "sends the body as JSON text and marks the response with\n" +
+      "X-Steady-Response-Warning: serialized-as-json.",
+    reasoning:
+      "This is a note about Steady, not a defect of the spec. A client\n" +
+      "that asks for this media type gets JSON text it may not parse.\n" +
+      "Without an Accept header, or when the client weighs several types\n" +
+      "alike, Steady picks a JSON or YAML one the response offers.",
+    example: "  content:\n" +
+      "    application/xml:\n" +
+      "      schema: { type: object, properties: { id: { type: integer } } }",
+    fix: "No action needed. Ask for a JSON media type the response offers,\n" +
+      "or give the media type an example written in it (a string), which\n" +
+      "Steady sends as it is.",
+    seeAlso: ["E1024"],
+  },
+
   // ── E2xxx: Routing ──────────────────────────────────────────────────
 
   E2001: {

@@ -13,6 +13,7 @@ export {
   isStreamingMediaType,
   isUrlEncoded,
   isWildcard,
+  isYamlMediaType,
   negotiateMediaType,
   parseAccept,
 } from "./media-type.ts";
