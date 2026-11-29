@@ -75,6 +75,7 @@
   ],
   "fmt": {
     "exclude": [
+      "CHANGELOG.md",
       "packages/json-schema/test-suite/",
       "tests/fixtures/",
       "sdk-tests/"
