@@ -47,7 +47,7 @@ snapshot[`unresolved \$ref → E1004 + fatal 1`] = `
     attribution: {
       confidence: 1,
       reasoning: [
-        "Detected during spec analysis at startup",
+        'The document has no "components"',
       ],
     },
     category: "spec-issue",

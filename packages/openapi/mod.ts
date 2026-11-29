@@ -8,6 +8,22 @@ export { SpecValidationError as ValidationError } from "./errors.ts";
 export type { ErrorContext } from "./errors.ts";
 export * from "./openapi.ts";
 export { resolvePartContentTypes } from "./multipart.ts";
+export {
+  DOCUMENT_MODEL,
+  type Field,
+  fieldOf,
+  type ObjectKind,
+  type ObjectModel,
+  OPERATION_METHODS,
+  type ReferenceTarget,
+} from "./document-model.ts";
+export {
+  type DocumentVisitor,
+  type Holder,
+  walkDocument,
+} from "./document-walk.ts";
+export { indexDocument } from "./document-index.ts";
+export { type ReferenceResolution, resolveReference } from "./references.ts";
 import _metaschema from "./schemas/openapi-3.1.json" with { type: "json" };
 
 /**

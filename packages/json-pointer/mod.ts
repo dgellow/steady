@@ -29,12 +29,16 @@ export {
   exists,
   formatFragmentPointer,
   formatPointer,
+  type FragmentPointerParse,
   JsonPointerError,
   listPointers,
   parseFragmentPointer,
   parsePointer,
+  type PathResolution,
   type PointerPath,
+  readFragmentPointer,
   resolve,
+  resolvePath,
   set,
   unescapeSegment,
 } from "./json-pointer.ts";
@@ -43,6 +47,7 @@ export { getOwn } from "./object.ts";
 
 export {
   extendPath,
+  formatLink,
   linkPath,
   type PathLink,
   pathOf,

@@ -287,3 +287,27 @@ Deno.test("walkDocument: depth does not use the call stack", () => {
   });
   assertEquals(count, 100_001);
 });
+
+Deno.test("walkDocument: in 3.0 a schema with $ref is a Reference Object, the rest is ignored", () => {
+  const schemas = {
+    A: {
+      $ref: "#/components/schemas/B",
+      properties: { c: { $ref: "#/components/schemas/C" } },
+    },
+  };
+  const v30 = walk({ openapi: "3.0.3", components: { schemas } });
+  assertEquals(v30.references, [
+    "#/components/schemas/A -> #/components/schemas/B (Schema)",
+  ]);
+  assertEquals(v30.schemas, []);
+
+  const v31 = walk({ openapi: "3.1.0", components: { schemas } });
+  assertEquals(v31.references, [
+    "#/components/schemas/A -> #/components/schemas/B (Schema)",
+    "#/components/schemas/A/properties/c -> #/components/schemas/C (Schema)",
+  ]);
+  assertEquals(v31.schemas, [
+    "#/components/schemas/A",
+    "#/components/schemas/A/properties/c",
+  ]);
+});

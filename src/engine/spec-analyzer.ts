@@ -9,19 +9,20 @@
 import type {
   ComponentsObject,
   OpenAPIRaw,
+  ReferenceTarget,
   ShapeProblem,
 } from "@steady/openapi";
-import { openapi31Metaschema } from "@steady/openapi";
+import {
+  indexDocument,
+  type ReferenceResolution,
+  resolveReference,
+} from "@steady/openapi";
 import {
   formatFragmentPointer,
+  formatLink,
   type PointerPath,
-  resolve,
 } from "@steady/json-pointer";
-import {
-  CONDITIONAL_KEYWORDS,
-  JsonSchemaProcessor,
-  REGEX_KEYWORDS,
-} from "@steady/json-schema";
+import { CONDITIONAL_KEYWORDS, REGEX_KEYWORDS } from "@steady/json-schema";
 import type { Diagnostic, DiagnosticDisplay } from "../diagnostic.ts";
 import { type ECode, getCode, hasCode } from "../codes/registry.ts";
 import { getMediaType } from "../media-type.ts";
@@ -42,8 +43,6 @@ export interface SpecAnalysisResult {
 }
 
 export interface AnalyzeSpecOptions {
-  /** Base URI for resolving references during metaschema validation. */
-  baseUri?: string;
   /** Fields where the parser applied defaults (triggers E1003 diagnostics). */
   defaultedFields?: string[];
   /** Values the parser removed because they had the wrong type (E1023). */
@@ -72,11 +71,6 @@ export function analyzeSpec(
     diagnostics.push(...checkShapeProblems(options.shapeProblems));
   }
   timer?.stop("metadata");
-
-  // Metaschema validation for OpenAPI 3.1.x
-  timer?.start("metaschema");
-  diagnostics.push(...checkMetaschema(spec, options?.baseUri));
-  timer?.stop("metaschema");
 
   timer?.start("structural");
   diagnostics.push(...checkFragmentInPath(spec));
@@ -126,15 +120,7 @@ export function analyzeSpec(
     return getCode(d.code).fatal === true;
   });
 
-  const docIndex: DocIndex = {
-    anchors: walkResult.anchors,
-    ids: walkResult.ids,
-    refs: walkResult.uniqueRefs,
-    edges: walkResult.edges,
-    pointerCount: walkResult.pointerCount,
-  };
-
-  return { diagnostics, fatal, docIndex };
+  return { diagnostics, fatal, docIndex: walkResult.docIndex };
 }
 
 // ── Utilities ───────────────────────────────────────────────────────
@@ -285,95 +271,6 @@ function checkShapeProblems(problems: ShapeProblem[]): Diagnostic[] {
   );
 }
 
-// ── Metaschema validation (E1006 fatal / E1015 info) ────────────────
-
-const metaschema = openapi31Metaschema;
-
-/**
- * Translate a metaschema keyword into a user-facing message.
- * Avoids "metaschema" jargon. Speaks in terms the spec author understands.
- */
-function metaschemaMessage(keyword: string): string {
-  switch (keyword) {
-    case "unevaluatedProperties":
-    case "unevaluatedItems":
-      return `Keyword '${keyword}' is not recognized here`;
-    case "additionalProperties":
-      return "Unexpected property at this location in the spec";
-    default:
-      return `Keyword '${keyword}' is not recognized at this spec location`;
-  }
-}
-
-/**
- * Run OpenAPI 3.1 metaschema validation, producing diagnostics.
- *
- * Fatal errors → E1006 (spec cannot be served).
- * Warnings → E1015 with user-centric messages pointing at the spec location.
- * Deduplicated by instancePath + keyword.
- */
-function checkMetaschema(
-  spec: OpenAPIRaw,
-  baseUri?: string,
-): Diagnostic[] {
-  if (!spec.openapi.startsWith("3.1.")) return [];
-
-  const processor = new JsonSchemaProcessor();
-  const result = processor.process(spec, { metaschema, baseUri });
-
-  if (result.valid || result.errors.length === 0) return [];
-
-  const diagnostics: Diagnostic[] = [];
-
-  // Separate fatal errors from warnings
-  const fatalErrors = result.errors.filter((e) => e.severity !== "warning");
-  const warnings = result.errors.filter((e) => e.severity === "warning");
-
-  // Fatal metaschema errors → E1006
-  for (const error of fatalErrors) {
-    const isRefError = error.type === "ref-not-found" ||
-      error.keyword === "$ref" ||
-      error.message.toLowerCase().includes("ref");
-
-    diagnostics.push(
-      specDiagnostic(
-        "E1006",
-        error.instancePath ? `#${error.instancePath}` : "#",
-        isRefError
-          ? `Invalid reference: ${error.message}`
-          : `Invalid schema: ${error.message}`,
-        {
-          suggestion: error.suggestion,
-        },
-      ),
-    );
-  }
-
-  // Warnings → E1015, deduplicated by instancePath + keyword
-  const seen = new Set<string>();
-  for (const warning of warnings) {
-    const dedupeKey = `${warning.instancePath}|${warning.keyword}`;
-    if (seen.has(dedupeKey)) continue;
-    seen.add(dedupeKey);
-
-    const pointer = warning.instancePath ? `#${warning.instancePath}` : "#";
-
-    diagnostics.push(
-      specDiagnostic(
-        "E1015",
-        pointer,
-        metaschemaMessage(warning.keyword),
-        {
-          suggestion:
-            "Steady ignores unrecognized keywords, no impact on validation. Other OpenAPI tools may reject your spec",
-        },
-      ),
-    );
-  }
-
-  return diagnostics;
-}
-
 // ── E1021: URI fragment in path ──────────────────────────────────────
 
 function checkFragmentInPath(spec: OpenAPIRaw): Diagnostic[] {
@@ -437,15 +334,20 @@ function isResolvedParamInfo(v: unknown): v is ResolvedParamInfo {
 }
 
 /**
- * Resolve a local $ref against the spec. Returns null on failure.
+ * Resolve a $ref within the spec. Returns null when it does not resolve;
+ * that is reported once, by `checkUnresolvedRefs`.
  */
 function resolveLocalRef(spec: OpenAPIRaw, ref: string): unknown {
-  if (!ref.startsWith("#")) return null;
-  try {
-    return resolve(spec, ref);
-  } catch {
-    return null;
+  const result = resolveReference(spec, ref);
+  return result.found ? result.value : null;
+}
+
+/** `value`, or the object its `$ref` names when it is a reference. */
+function resolveIfReference(spec: OpenAPIRaw, value: unknown): unknown {
+  if (isObject(value) && typeof value.$ref === "string") {
+    return resolveLocalRef(spec, value.$ref);
   }
+  return value;
 }
 
 function resolveParam(
@@ -673,19 +575,13 @@ function checkRedirectsWithoutLocation(spec: OpenAPIRaw): Diagnostic[] {
         const code = parseInt(statusCode, 10);
         if (isNaN(code) || code < 300 || code >= 400) continue;
 
-        // Resolve $ref if needed
-        const responseObj = "$ref" in responseOrRef
-          ? resolve(spec, (responseOrRef as { $ref: string }).$ref)
-          : responseOrRef;
-        if (!responseObj || typeof responseObj !== "object") continue;
+        const responseObj = resolveIfReference(spec, responseOrRef);
+        if (!isObject(responseObj)) continue;
 
         // Check if Location header is defined (case-insensitive)
-        const headers = (responseObj as Record<string, unknown>).headers;
-        const hasLocation = headers &&
-          typeof headers === "object" &&
-          Object.keys(headers as Record<string, unknown>).some(
-            (h) => h.toLowerCase() === "location",
-          );
+        const headers = responseObj.headers;
+        const hasLocation = isObject(headers) &&
+          Object.keys(headers).some((h) => h.toLowerCase() === "location");
 
         if (!hasLocation) {
           diagnostics.push(
@@ -735,13 +631,7 @@ function checkNullBodyWithContent(spec: OpenAPIRaw): Diagnostic[] {
       ) {
         if (!NULL_BODY_STATUSES.has(statusCode)) continue;
 
-        // Resolve $ref if needed
-        const responseObj = isObject(responseOrRef) && "$ref" in responseOrRef
-          ? resolveLocalRef(
-            spec,
-            (responseOrRef as { $ref: string }).$ref,
-          )
-          : responseOrRef;
+        const responseObj = resolveIfReference(spec, responseOrRef);
         if (!isObject(responseObj)) continue;
 
         // Check if content is defined and non-empty
@@ -998,446 +888,48 @@ function checkInvalidComponentNames(spec: OpenAPIRaw): Diagnostic[] {
   return diagnostics;
 }
 
-// ── Single-pass spec walker ─────────────────────────────────────────
+// ── One walk of the document ────────────────────────────────────────
 //
-// Walks the entire spec tree once, collecting both $ref info (for E1004,
-// E1005, E1007) and schema locations (for E1012).
+// References and schemas come from `indexDocument` in @steady/openapi,
+// which walks the document along the OpenAPI model: a `$ref` or an
+// `$anchor` inside an example, a default or an extension is data. The same
+// walk builds the index that SchemaRegistry resolves against.
 
 interface RefInfo {
   /** Fragment pointer to the object containing this $ref. */
   pointer: FragmentPointer;
   /** The $ref value itself (e.g., "#/components/schemas/User"). */
   ref: string;
+  /** What the reference stands for: an OpenAPI object or a schema. */
+  to: ReferenceTarget;
   /** Other keys on the same object alongside $ref. */
   siblingKeys: string[];
 }
 
 interface WalkResult {
   refs: RefInfo[];
-  /** All schema objects found, with their fragment-pointer locations. */
+  /** Every schema object, with its fragment-pointer location. */
   schemas: Array<{ schema: Record<string, unknown>; pointer: FragmentPointer }>;
-  /** Map of $anchor value to FragmentPointer. */
-  anchors: Map<string, FragmentPointer>;
-  /** Map of $id value to FragmentPointer. */
-  ids: Map<string, FragmentPointer>;
-  /** All unique $ref values. */
-  uniqueRefs: Set<string>;
-  /** FragmentPointer -> set of $ref targets. Collected during walk. */
-  edges: Map<FragmentPointer, Set<string>>;
-  /** Number of object nodes visited. */
-  pointerCount: number;
+  docIndex: DocIndex;
 }
 
 function walkSpec(spec: OpenAPIRaw): WalkResult {
   const refs: RefInfo[] = [];
   const schemas: WalkResult["schemas"] = [];
-  const anchors = new Map<string, FragmentPointer>();
-  const ids = new Map<string, FragmentPointer>();
-  const uniqueRefs = new Set<string>();
-  const edges = new Map<FragmentPointer, Set<string>>();
-  let pointerCount = 0;
-
-  // ── Generic tree walker for $ref, $anchor, $id, edge collection ─
-  //
-  // The walker threads a structured `PointerPath`; a `FragmentPointer`
-  // is materialized only when a node is indexed (has $ref, $anchor, or
-  // $id) so that the hot path of unrelated nodes stays allocation-light.
-  function walkForRefs(obj: unknown, path: PointerPath): void {
-    if (!isObject(obj)) {
-      if (Array.isArray(obj)) {
-        for (let i = 0; i < obj.length; i++) {
-          const item = obj[i];
-          if (item !== null && typeof item === "object") {
-            walkForRefs(item, [...path, String(i)]);
-          }
-        }
-      }
-      return;
-    }
-
-    pointerCount++;
-
-    const hasRef = typeof obj.$ref === "string";
-    const hasAnchor = typeof obj.$anchor === "string";
-    const hasId = typeof obj.$id === "string";
-
-    if (hasRef || hasAnchor || hasId) {
-      const pointer = formatFragmentPointer(path);
-
-      if (hasRef && typeof obj.$ref === "string") {
-        const siblingKeys = Object.keys(obj).filter((k) => k !== "$ref");
-        refs.push({ pointer, ref: obj.$ref, siblingKeys });
-        uniqueRefs.add(obj.$ref);
-
-        // Collect edge for DocIndex
-        const existing = edges.get(pointer);
-        if (existing) {
-          existing.add(obj.$ref);
-        } else {
-          edges.set(pointer, new Set([obj.$ref]));
-        }
-      }
-
-      // Collect $anchor and $id indexes for O(1) lookup
-      if (hasAnchor && typeof obj.$anchor === "string") {
-        anchors.set(obj.$anchor, pointer);
-      }
-      if (hasId && typeof obj.$id === "string") {
-        ids.set(obj.$id, pointer);
-      }
-    }
-
-    for (const key of Object.keys(obj)) {
-      if (key === "$ref") continue;
-      const value = obj[key];
-      // Skip primitives - they can't contain $ref
-      if (value === null || typeof value !== "object") continue;
-      walkForRefs(value, [...path, key]);
-    }
-  }
-
-  // Collect all $refs from the entire spec
-  walkForRefs(spec, []);
-
-  // ── Schema walker for constraint checking ─────────────────────
-  //
-  // Takes a structured `PointerPath`; children are appended via
-  // `[...path, segment]`. The formatted `FragmentPointer` is
-  // materialized only once per visited node, at the edge where the
-  // schema is pushed into `schemas`.
-  function visitSchema(obj: unknown, path: PointerPath): void {
-    if (!isObject(obj)) return;
-    if ("$ref" in obj) return;
-
-    schemas.push({ schema: obj, pointer: formatFragmentPointer(path) });
-
-    // Recurse into sub-schemas
-    const properties = obj.properties;
-    if (isObject(properties)) {
-      for (const [name, sub] of Object.entries(properties)) {
-        visitSchema(sub, [...path, "properties", name]);
-      }
-    }
-
-    const items = obj.items;
-    if (isObject(items) && !("$ref" in items)) {
-      visitSchema(items, [...path, "items"]);
-    }
-
-    const additionalProperties = obj.additionalProperties;
-    if (isObject(additionalProperties) && !("$ref" in additionalProperties)) {
-      visitSchema(additionalProperties, [...path, "additionalProperties"]);
-    }
-
-    const patternProperties = obj.patternProperties;
-    if (isObject(patternProperties)) {
-      for (const [pattern, sub] of Object.entries(patternProperties)) {
-        visitSchema(sub, [...path, "patternProperties", pattern]);
-      }
-    }
-
-    for (const keyword of ["allOf", "anyOf", "oneOf"] as const) {
-      const arr = obj[keyword];
-      if (Array.isArray(arr)) {
-        for (let i = 0; i < arr.length; i++) {
-          visitSchema(arr[i], [...path, keyword, String(i)]);
-        }
-      }
-    }
-
-    const not = obj.not;
-    if (isObject(not) && !("$ref" in not)) {
-      visitSchema(not, [...path, "not"]);
-    }
-
-    // $defs
-    const defs = obj.$defs;
-    if (isObject(defs)) {
-      for (const [name, sub] of Object.entries(defs)) {
-        visitSchema(sub, [...path, "$defs", name]);
-      }
-    }
-
-    // Conditional: if/then/else
-    for (const keyword of ["if", "then", "else"] as const) {
-      const sub = obj[keyword];
-      if (isObject(sub) && !("$ref" in sub)) {
-        visitSchema(sub, [...path, keyword]);
-      }
-    }
-  }
-
-  // Component schemas
-  if (spec.components?.schemas) {
-    for (const [name, schema] of Object.entries(spec.components.schemas)) {
-      visitSchema(schema, ["components", "schemas", name]);
-    }
-  }
-
-  // Walk all paths for inline schemas
-  for (const [path, pathItem] of Object.entries(spec.paths)) {
-    if (!pathItem) continue;
-
-    // Path-level parameter schemas
-    if (pathItem.parameters) {
-      for (let i = 0; i < pathItem.parameters.length; i++) {
-        const param = pathItem.parameters[i];
-        if (!param || "$ref" in param) continue;
-        if (param.schema && !("$ref" in param.schema)) {
-          visitSchema(param.schema, [
-            "paths",
-            path,
-            "parameters",
-            String(i),
-            "schema",
-          ]);
-        }
-      }
-    }
-
-    for (const method of HTTP_METHODS) {
-      const operation = pathItem[method];
-      if (!operation) continue;
-
-      const opPath: PointerPath = ["paths", path, method];
-
-      // Operation parameter schemas
-      if (operation.parameters) {
-        for (let i = 0; i < operation.parameters.length; i++) {
-          const param = operation.parameters[i];
-          if (!param || "$ref" in param) continue;
-          if (param.schema && !("$ref" in param.schema)) {
-            visitSchema(param.schema, [
-              ...opPath,
-              "parameters",
-              String(i),
-              "schema",
-            ]);
-          }
-        }
-      }
-
-      // Request body schemas
-      if (
-        operation.requestBody && typeof operation.requestBody === "object" &&
-        !("$ref" in operation.requestBody)
-      ) {
-        const rb = operation.requestBody;
-        if (rb.content) {
-          for (const [mediaType, mediaObj] of Object.entries(rb.content)) {
-            if (mediaObj.schema) {
-              visitSchema(mediaObj.schema, [
-                ...opPath,
-                "requestBody",
-                "content",
-                mediaType,
-                "schema",
-              ]);
-            }
-          }
-        }
-      }
-
-      // Response schemas and header schemas
-      if (operation.responses) {
-        for (
-          const [statusCode, response] of Object.entries(operation.responses)
-        ) {
-          if (!isObject(response) || "$ref" in response) continue;
-          const responsePath: PointerPath = [
-            ...opPath,
-            "responses",
-            statusCode,
-          ];
-
-          // Response content schemas
-          const content = response.content;
-          if (isObject(content)) {
-            for (const [mediaType, mediaObj] of Object.entries(content)) {
-              if (isObject(mediaObj) && mediaObj.schema) {
-                visitSchema(mediaObj.schema, [
-                  ...responsePath,
-                  "content",
-                  mediaType,
-                  "schema",
-                ]);
-              }
-            }
-          }
-
-          // Response header schemas
-          const headers = response.headers;
-          if (isObject(headers)) {
-            for (const [headerName, headerObj] of Object.entries(headers)) {
-              if (
-                isObject(headerObj) && !("$ref" in headerObj) &&
-                headerObj.schema
-              ) {
-                visitSchema(headerObj.schema, [
-                  ...responsePath,
-                  "headers",
-                  headerName,
-                  "schema",
-                ]);
-              }
-            }
-          }
-        }
-      }
-
-      // Callback schemas
-      if (operation.callbacks) {
-        for (
-          const [cbName, cbObj] of Object.entries(operation.callbacks)
-        ) {
-          if (!isObject(cbObj) || "$ref" in cbObj) continue;
-          for (const [cbPath, cbPathItem] of Object.entries(cbObj)) {
-            if (!isObject(cbPathItem)) continue;
-            const cbBase: PointerPath = [
-              ...opPath,
-              "callbacks",
-              cbName,
-              cbPath,
-            ];
-            for (const cbMethod of HTTP_METHODS) {
-              const cbOp = cbPathItem[cbMethod];
-              if (!isObject(cbOp)) continue;
-
-              // Callback request body
-              const cbRequestBody = cbOp.requestBody;
-              if (isObject(cbRequestBody) && !("$ref" in cbRequestBody)) {
-                const cbContent = cbRequestBody.content;
-                if (isObject(cbContent)) {
-                  for (
-                    const [mt, mtObj] of Object.entries(cbContent)
-                  ) {
-                    if (isObject(mtObj) && mtObj.schema) {
-                      visitSchema(mtObj.schema, [
-                        ...cbBase,
-                        cbMethod,
-                        "requestBody",
-                        "content",
-                        mt,
-                        "schema",
-                      ]);
-                    }
-                  }
-                }
-              }
-
-              // Callback response content
-              const cbResponses = cbOp.responses;
-              if (isObject(cbResponses)) {
-                for (
-                  const [sc, resp] of Object.entries(cbResponses)
-                ) {
-                  if (!isObject(resp) || "$ref" in resp) continue;
-                  const respContent = resp.content;
-                  if (isObject(respContent)) {
-                    for (
-                      const [mt, mtObj] of Object.entries(respContent)
-                    ) {
-                      if (isObject(mtObj) && mtObj.schema) {
-                        visitSchema(mtObj.schema, [
-                          ...cbBase,
-                          cbMethod,
-                          "responses",
-                          sc,
-                          "content",
-                          mt,
-                          "schema",
-                        ]);
-                      }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-
-  // Webhook schemas (OpenAPI 3.1)
-  if (spec.webhooks) {
-    for (const [name, pathItem] of Object.entries(spec.webhooks)) {
-      if (!pathItem) continue;
-      for (const method of HTTP_METHODS) {
-        const operation = pathItem[method];
-        if (!operation) continue;
-        const opPath: PointerPath = ["webhooks", name, method];
-
-        if (operation.parameters) {
-          for (let i = 0; i < operation.parameters.length; i++) {
-            const param = operation.parameters[i];
-            if (!param || "$ref" in param) continue;
-            if (param.schema && !("$ref" in param.schema)) {
-              visitSchema(param.schema, [
-                ...opPath,
-                "parameters",
-                String(i),
-                "schema",
-              ]);
-            }
-          }
-        }
-
-        if (
-          operation.requestBody && typeof operation.requestBody === "object" &&
-          !("$ref" in operation.requestBody)
-        ) {
-          const rb = operation.requestBody;
-          if (rb.content) {
-            for (const [mt, mtObj] of Object.entries(rb.content)) {
-              if (mtObj.schema) {
-                visitSchema(mtObj.schema, [
-                  ...opPath,
-                  "requestBody",
-                  "content",
-                  mt,
-                  "schema",
-                ]);
-              }
-            }
-          }
-        }
-
-        if (operation.responses) {
-          for (
-            const [sc, response] of Object.entries(operation.responses)
-          ) {
-            if (!isObject(response) || "$ref" in response) continue;
-            const content = response.content;
-            if (isObject(content)) {
-              for (const [mt, mtObj] of Object.entries(content)) {
-                if (isObject(mtObj) && mtObj.schema) {
-                  visitSchema(mtObj.schema, [
-                    ...opPath,
-                    "responses",
-                    sc,
-                    "content",
-                    mt,
-                    "schema",
-                  ]);
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-
-  return {
-    refs,
-    schemas,
-    anchors,
-    ids,
-    uniqueRefs,
-    edges,
-    pointerCount,
-  };
+  const docIndex = indexDocument(spec, {
+    reference(ref, to, at, holder) {
+      refs.push({
+        pointer: formatLink(at),
+        ref,
+        to,
+        siblingKeys: Object.keys(holder).filter((k) => k !== "$ref"),
+      });
+    },
+    schema(schema, at) {
+      schemas.push({ schema, pointer: formatLink(at) });
+    },
+  });
+  return { refs, schemas, docIndex };
 }
 
 // ── E1007: Keywords alongside $ref (3.0.x only) ────────────────────
@@ -1454,6 +946,9 @@ function checkRefSiblings(
 
   for (const info of refs) {
     if (info.siblingKeys.length === 0) continue;
+    // The fields beside a Path Item's $ref are Path Item fields, not
+    // siblings of a Reference Object.
+    if (info.to === "PathItem") continue;
     // Steady doesn't serve webhooks. Skip refs from webhook schemas
     if (info.pointer.startsWith("#/webhooks/")) continue;
     // summary/description alongside $ref are so commonly used that flagging
@@ -1495,57 +990,72 @@ function checkUnresolvedRefs(
   refs: RefInfo[],
 ): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
-  // Cache: pointer -> resolves successfully?
-  // 19K refs often share ~4K unique targets; resolve each only once.
-  const resolveCache = new Map<string, boolean>();
+  // Large specs make thousands of references to a few thousand targets;
+  // each target is resolved once.
+  const resolutions = new Map<string, ReferenceResolution>();
 
   for (const info of refs) {
-    if (!info.ref.startsWith("#")) continue;
-    if (info.ref === "#") continue; // Root document always resolves
-
-    const cached = resolveCache.get(info.ref);
-    if (cached === true) continue;
-    if (cached === false) {
-      diagnostics.push(
-        unresolvedRefDiagnostic(info),
-      );
-      continue;
+    let resolution = resolutions.get(info.ref);
+    if (resolution === undefined) {
+      resolution = resolveReference(spec, info.ref);
+      resolutions.set(info.ref, resolution);
     }
-
-    try {
-      resolve(spec, info.ref);
-      resolveCache.set(info.ref, true);
-    } catch {
-      resolveCache.set(info.ref, false);
-      diagnostics.push(
-        unresolvedRefDiagnostic(info),
-      );
+    if (!resolution.found) {
+      diagnostics.push(unresolvedRefDiagnostic(info, resolution));
     }
   }
 
   return diagnostics;
 }
 
-function unresolvedRefDiagnostic(info: RefInfo): Diagnostic {
-  return specDiagnostic(
-    "E1004",
-    info.pointer,
-    `Unresolved reference: ${info.ref}`,
-    {
-      suggestion: "Check that the referenced path exists in the spec",
-      actual: info.ref,
-      display: {
-        context: [{
-          text: `$ref: '${info.ref}'`,
-          highlight: {
-            start: 6,
-            end: 6 + info.ref.length + 2,
-            label: "Target does not exist",
-          },
-        }],
-      },
-    },
+function unresolvedRefDiagnostic(
+  info: RefInfo,
+  resolution: Extract<ReferenceResolution, { found: false }>,
+): Diagnostic {
+  const { message, suggestion, label } = describeUnresolved(
+    info.ref,
+    resolution,
   );
+  return specDiagnostic("E1004", info.pointer, message, {
+    suggestion,
+    actual: info.ref,
+    reasoning: [resolution.detail],
+    display: {
+      context: [{
+        text: `$ref: '${info.ref}'`,
+        highlight: { start: 6, end: 6 + info.ref.length + 2, label },
+      }],
+    },
+  });
+}
+
+function describeUnresolved(
+  ref: string,
+  resolution: Extract<ReferenceResolution, { found: false }>,
+): { message: string; suggestion: string; label: string } {
+  switch (resolution.reason) {
+    case "other-document":
+      return {
+        message: `Reference to another document: ${ref}`,
+        suggestion:
+          "Steady reads one document and does not load the files or URLs it references. Bundle the spec into one file (for example with `redocly bundle`) and load that",
+        label: "In another document",
+      };
+    case "invalid":
+      return {
+        message: `Invalid reference: ${ref}. ${resolution.detail}`,
+        suggestion:
+          "Write the reference as '#' followed by a JSON Pointer, e.g. '#/components/schemas/User'. Escape '~' as ~0 and '/' as ~1 in names",
+        label: "Not a valid reference",
+      };
+    case "anchor":
+    case "not-found":
+      return {
+        message: `Unresolved reference: ${ref}`,
+        suggestion: "Check that the referenced path exists in the spec",
+        label: "Target does not exist",
+      };
+  }
 }
 
 // ── E1005: Circular $ref ────────────────────────────────────────────
@@ -1722,11 +1232,10 @@ function isEdgeForced(
 
 /** Get the `required` array from a schema at the given pointer, or empty. */
 function getRequiredAt(spec: OpenAPIRaw, pointer: string): string[] {
-  const schema = resolve(spec, pointer);
-  if (typeof schema !== "object" || schema === null) return [];
-  if (!("required" in schema)) return [];
+  const schema = resolveLocalRef(spec, pointer);
+  if (!isObject(schema)) return [];
   const req = schema.required;
-  return Array.isArray(req) ? req : [];
+  return Array.isArray(req) ? req.filter((r) => typeof r === "string") : [];
 }
 
 /**

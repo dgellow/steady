@@ -10,6 +10,12 @@
  * A value whose type does not fit its position is skipped. The walk does
  * not report it; `normalizeSpecShape` does.
  *
+ * In OpenAPI 3.0 a schema that holds `$ref` is a Reference Object: "This
+ * object cannot be extended with additional properties and any properties
+ * added SHALL be ignored." The walk reports the reference and does not look
+ * at the other keys. In 3.1 a schema is a JSON Schema 2020-12 schema, where
+ * keywords beside `$ref` apply, and the walk visits them.
+ *
  * The walk is a loop over an explicit stack, in document order. Locations
  * are `PathLink`s: a visitor that reports builds the path with `pathOf`.
  */
@@ -81,6 +87,7 @@ export function walkDocument(
   visitor: DocumentVisitor,
 ): void {
   if (!isPlainObject(document)) return;
+  const refsReplaceSchemas = isOpenApi30(document);
   const wantsSchemas = visitor.schema !== undefined ||
     visitor.reference !== undefined;
   const pending: Pending[] = [{
@@ -99,7 +106,9 @@ export function walkDocument(
         visitor.reference?.(item.ref, item.to, item.at, item.holder);
         continue;
       case "schema":
-        if (wantsSchemas) walkSchemas(item.node, item.at, visitor);
+        if (wantsSchemas) {
+          walkSchemas(item.node, item.at, refsReplaceSchemas, visitor);
+        }
         continue;
       case "object": {
         const visited = visitor.object?.(
@@ -208,14 +217,22 @@ function collect(
   }
 }
 
+/** Whether `document` declares OpenAPI 3.0. */
+function isOpenApi30(document: Node): boolean {
+  return typeof document.openapi === "string" &&
+    document.openapi.startsWith("3.0");
+}
+
 function walkSchemas(
   root: unknown,
   at: PathLink,
+  refsReplaceSchemas: boolean,
   visitor: DocumentVisitor,
 ): void {
   walkSchema(root, at, (schema, schemaAt) => {
     if (typeof schema.$ref === "string") {
       visitor.reference?.(schema.$ref, "Schema", schemaAt, schema);
+      if (refsReplaceSchemas) return false;
     }
     return visitor.schema?.(schema, schemaAt);
   });

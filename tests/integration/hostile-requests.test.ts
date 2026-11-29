@@ -31,7 +31,6 @@ async function withServer(
     format: "json",
   });
   const analysis = analyzeSpec(spec, {
-    baseUri: "file:///hostile.json",
     defaultedFields,
   });
   const server = new MockServer(spec, {
@@ -141,7 +140,6 @@ Deno.test("a chain of 100 000 $refs is followed for validation and for the gener
     format: "json",
   });
   const analysis = analyzeSpec(spec, {
-    baseUri: "file:///hostile.json",
     defaultedFields,
   });
   const server = new MockServer(spec, {

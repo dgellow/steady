@@ -26,7 +26,6 @@ async function newServer(): Promise<MockServer> {
     { format: "json" },
   );
   const analysis = analyzeSpec(spec, {
-    baseUri: "file:///lifecycle.json",
     defaultedFields,
   });
   return new MockServer(spec, {

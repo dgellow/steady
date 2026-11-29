@@ -413,9 +413,7 @@ async function startServer(
 
   // Run spec analysis
   timer.start("analyze");
-  const baseUri = specPathToBaseUri(specPath);
   const analysis = analyzeSpec(spec, {
-    baseUri,
     defaultedFields,
     shapeProblems,
     timer,
@@ -586,9 +584,7 @@ Examples:
 
     // Run spec analysis
     timer.start("analyze");
-    const baseUri = specPathToBaseUri(specPath);
     const analysis = analyzeSpec(spec, {
-      baseUri,
       defaultedFields,
       shapeProblems,
       timer,
@@ -629,12 +625,6 @@ Examples:
     }
     Deno.exit(1);
   }
-}
-
-function specPathToBaseUri(specPath: string): string {
-  const isUrl = specPath.startsWith("http://") ||
-    specPath.startsWith("https://");
-  return isUrl ? specPath : `file://${specPath}`;
 }
 
 function printHelp(useColor: boolean) {
