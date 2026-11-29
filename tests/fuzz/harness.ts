@@ -44,7 +44,6 @@ export async function withSteady<T>(
 ): Promise<T> {
   const parsed = await parseSpec(JSON.stringify(spec), { format: "json" });
   const analysis = analyzeSpec(parsed.spec, {
-    baseUri: "file:///generated.json",
     defaultedFields: parsed.defaultedFields,
     shapeProblems: parsed.shapeProblems,
   });

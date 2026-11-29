@@ -19,7 +19,7 @@ import {
   isValidObjectFormat,
   VERSION,
 } from "../types.ts";
-import { isReference } from "@steady/openapi";
+import { indexDocument, isReference } from "@steady/openapi";
 import type { OpenAPIRaw } from "@steady/openapi";
 import { SchemaRegistry } from "@steady/json-schema";
 import type { DocIndex } from "@steady/json-schema";
@@ -83,9 +83,7 @@ export class MockServer {
   ) {
     // Build schema registry (indexes all schemas for O(1) $ref resolution)
     timer?.start("document");
-    const registry = docIndex
-      ? new SchemaRegistry(spec, docIndex)
-      : SchemaRegistry.fromSpec(spec);
+    const registry = new SchemaRegistry(spec, docIndex ?? indexDocument(spec));
     timer?.stop("document");
 
     // Single document facade: all $ref resolution flows through here

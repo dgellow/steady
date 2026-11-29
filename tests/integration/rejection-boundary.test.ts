@@ -94,7 +94,6 @@ async function send(body: unknown): Promise<Outcome> {
     { format: "json" },
   );
   const analysis = analyzeSpec(spec, {
-    baseUri: "file:///boundary.json",
     defaultedFields,
     shapeProblems,
   });

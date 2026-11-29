@@ -13,6 +13,7 @@
 
 import {
   formatFragmentPointer,
+  formatLink,
   type FragmentPointer,
   getOwn,
   isFragmentPointer,
@@ -20,7 +21,9 @@ import {
   parseFragmentPointer,
   type PointerPath,
   resolve as resolvePointer,
+  ROOT,
 } from "@steady/json-pointer";
+import { walkSchema } from "./schema-walk.ts";
 import {
   effectiveProperties,
   effectiveRequired,
@@ -91,10 +94,10 @@ export class SchemaRegistry {
   }
 
   /**
-   * Walk a spec to build a DocIndex. Collects anchors, ids, refs,
-   * and edges in a single pass. No cycle detection; that is a consumer
-   * concern (processor.ts uses computeCyclicRefs, spec-analyzer uses
-   * its own semantic DFS).
+   * Build a DocIndex for a document that is itself a schema, by walking it
+   * with `walkSchema`: only schema positions count, so an `$anchor`, `$id`
+   * or `$ref` inside `const`, `examples` or an unknown keyword is data. An
+   * OpenAPI document is indexed by `indexDocument` in @steady/openapi.
    */
   private static extractDocIndex(spec: unknown): DocIndex {
     const anchors = new Map<string, FragmentPointer>();
@@ -103,56 +106,24 @@ export class SchemaRegistry {
     const edges = new Map<FragmentPointer, Set<string>>();
     let pointerCount = 0;
 
-    function walk(value: unknown, path: PointerPath): void {
-      if (Array.isArray(value)) {
-        for (let i = 0; i < value.length; i++) {
-          const item = value[i];
-          if (item !== null && typeof item === "object") {
-            walk(item, [...path, String(i)]);
-          }
-        }
-        return;
-      }
-
-      if (!isPlainObject(value)) return;
-
-      const obj = value;
+    walkSchema(spec, ROOT, (schema, at) => {
       pointerCount++;
-
-      // Format the pointer only if this node is indexed (has $anchor,
-      // $id, or $ref). Keeps the hot walk path string-free.
-      if (
-        typeof obj.$anchor === "string" ||
-        typeof obj.$id === "string" ||
-        typeof obj.$ref === "string"
-      ) {
-        const pointer = formatFragmentPointer(path);
-        if (typeof obj.$anchor === "string") {
-          anchors.set(obj.$anchor, pointer);
-        }
-        if (typeof obj.$id === "string") {
-          ids.set(obj.$id, pointer);
-        }
-        if (typeof obj.$ref === "string") {
-          refs.add(obj.$ref);
-          const existing = edges.get(pointer);
-          if (existing) {
-            existing.add(obj.$ref);
-          } else {
-            edges.set(pointer, new Set([obj.$ref]));
-          }
-        }
+      const hasAnchor = typeof schema.$anchor === "string";
+      const hasId = typeof schema.$id === "string";
+      const hasRef = typeof schema.$ref === "string";
+      if (!hasAnchor && !hasId && !hasRef) return;
+      const pointer = formatLink(at);
+      if (typeof schema.$anchor === "string") {
+        anchors.set(schema.$anchor, pointer);
       }
-
-      for (const key of Object.keys(obj)) {
-        if (key === "$ref") continue;
-        const val = obj[key];
-        if (val === null || typeof val !== "object") continue;
-        walk(val, [...path, key]);
+      if (typeof schema.$id === "string") ids.set(schema.$id, pointer);
+      if (typeof schema.$ref === "string") {
+        refs.add(schema.$ref);
+        const targets = edges.get(pointer);
+        if (targets) targets.add(schema.$ref);
+        else edges.set(pointer, new Set([schema.$ref]));
       }
-    }
-
-    walk(spec, []);
+    });
 
     return { anchors, ids, refs, edges, pointerCount };
   }

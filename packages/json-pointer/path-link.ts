@@ -10,7 +10,8 @@
  * Links are immutable, so siblings share their parent.
  */
 
-import type { PointerPath } from "./json-pointer.ts";
+import { escapeSegment, type PointerPath } from "./json-pointer.ts";
+import type { FragmentPointer } from "./mod.ts";
 
 export interface PathLink {
   /** The enclosing location, or null at the root. */
@@ -47,4 +48,41 @@ export function pathOf(at: PathLink | null): PointerPath {
     path.push(link.segment);
   }
   return path.reverse();
+}
+
+/**
+ * The fragment pointer of each link already formatted. A child's pointer is
+ * its parent's plus one segment, so each link is formatted once, and
+ * formatting every node of a walk costs one segment per node instead of a
+ * whole path per node.
+ */
+const FORMATTED = new WeakMap<PathLink, FragmentPointer>();
+
+/**
+ * The fragment pointer of `at`: the same as
+ * `formatFragmentPointer(pathOf(at))`, computed once per link.
+ */
+export function formatLink(at: PathLink | null): FragmentPointer {
+  if (at === null) return "#";
+  const known = FORMATTED.get(at);
+  if (known !== undefined) return known;
+
+  // The links from `at` up to the nearest one already formatted.
+  const unformatted: PathLink[] = [];
+  let pointer: FragmentPointer = "#";
+  for (let link: PathLink | null = at; link !== null; link = link.parent) {
+    const cached = FORMATTED.get(link);
+    if (cached !== undefined) {
+      pointer = cached;
+      break;
+    }
+    unformatted.push(link);
+  }
+  for (let i = unformatted.length - 1; i >= 0; i--) {
+    const link = unformatted[i];
+    if (link === undefined) continue;
+    pointer = `${pointer}/${escapeSegment(link.segment)}`;
+    FORMATTED.set(link, pointer);
+  }
+  return pointer;
 }

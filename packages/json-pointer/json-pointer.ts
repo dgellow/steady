@@ -4,6 +4,7 @@
  */
 
 import type { FragmentPointer } from "./mod.ts";
+import { validatePointer } from "./rfc6901-validator.ts";
 
 /**
  * A JSON Pointer expressed as an array of decoded path segments.
@@ -92,6 +93,9 @@ export function parsePointer(pointer: string): string[] {
  * Escape a path segment according to RFC 6901
  */
 export function escapeSegment(segment: string): string {
+  // Almost every segment needs no escape. Checking is cheaper than
+  // replacing.
+  if (!segment.includes("~") && !segment.includes("/")) return segment;
   return segment.replace(/~/g, "~0").replace(/\//g, "~1");
 }
 
@@ -141,6 +145,32 @@ export function parseFragmentPointer(pointer: FragmentPointer): PointerPath {
   return parsePointer(toBarePointer(pointer));
 }
 
+/** The outcome of reading a fragment pointer that may be malformed. */
+export type FragmentPointerParse =
+  | { valid: true; path: PointerPath }
+  | { valid: false; error: string };
+
+/**
+ * Read a `FragmentPointer` that comes from a document, without throwing:
+ * percent-decode it, check it against RFC 6901 (it starts with "/" and only
+ * uses the escapes ~0 and ~1), then split it into segments.
+ */
+export function readFragmentPointer(
+  pointer: FragmentPointer,
+): FragmentPointerParse {
+  let bare: string;
+  try {
+    bare = toBarePointer(pointer);
+  } catch {
+    return { valid: false, error: "Invalid percent-encoding" };
+  }
+  const check = validatePointer(bare);
+  if (!check.valid) {
+    return { valid: false, error: check.error ?? "Not a JSON Pointer" };
+  }
+  return { valid: true, path: parsePointer(bare) };
+}
+
 /**
  * Format a structured `PointerPath` as a `FragmentPointer`.
  *
@@ -163,6 +193,59 @@ export function formatFragmentPointer(path: PointerPath): FragmentPointer {
   return `#${formatPointer(path)}`;
 }
 
+/** The outcome of looking up a path in a document. */
+export type PathResolution =
+  | { found: true; value: unknown }
+  | {
+    found: false;
+    /** Index of the first segment that could not be followed. */
+    depth: number;
+    /**
+     * - `missing`: no such member, or an index past the end
+     * - `invalid-index`: an array segment that is not an RFC 6901 index
+     *   ("01", "1.5", "-": "-" names the element after the last)
+     * - `not-a-container`: the value reached is not an object or array
+     */
+    reason: "missing" | "invalid-index" | "not-a-container";
+  };
+
+/**
+ * Look up `path` in `document`. Only own members of objects are found, so a
+ * name such as "toString" is never taken from the prototype.
+ */
+export function resolvePath(
+  document: unknown,
+  path: PointerPath,
+): PathResolution {
+  let current = document;
+  for (let depth = 0; depth < path.length; depth++) {
+    const segment = path[depth];
+    if (segment === undefined) {
+      return { found: false, depth, reason: "missing" };
+    }
+    if (Array.isArray(current)) {
+      // RFC 6901: array indices are non-negative integers without leading
+      // zeros. "-" refers to the nonexistent element after the last.
+      if (!isValidArrayIndex(segment)) {
+        return { found: false, depth, reason: "invalid-index" };
+      }
+      const index = parseInt(segment, 10);
+      if (index >= current.length) {
+        return { found: false, depth, reason: "missing" };
+      }
+      current = current[index];
+    } else if (isRecord(current)) {
+      if (!Object.hasOwn(current, segment)) {
+        return { found: false, depth, reason: "missing" };
+      }
+      current = current[segment];
+    } else {
+      return { found: false, depth, reason: "not-a-container" };
+    }
+  }
+  return { found: true, value: current };
+}
+
 /**
  * Resolve a JSON Pointer against a document.
  * Accepts both bare RFC 6901 pointers ("/foo/bar") and
@@ -170,76 +253,44 @@ export function formatFragmentPointer(path: PointerPath): FragmentPointer {
  *
  * Fragment pointers (starting with "#") are percent-decoded per RFC 3986
  * before JSON Pointer resolution. Bare pointers are used as-is.
+ *
+ * Throws `JsonPointerError` when the pointer does not resolve. To look up
+ * a path without an exception, use `resolvePath`.
  */
 export function resolve(document: unknown, pointer: string): unknown {
-  const bare = toBarePointer(pointer);
-  const segments = parsePointer(bare);
-  let current = document;
+  const segments = parsePointer(toBarePointer(pointer));
+  const result = resolvePath(document, segments);
+  if (result.found) return result.value;
 
-  for (let i = 0; i < segments.length; i++) {
-    const segment = segments[i];
-    if (segment === undefined) {
+  const segment = segments[result.depth] ?? "";
+  const at = formatPointer(segments.slice(0, result.depth + 1));
+  const reached = resolvePath(document, segments.slice(0, result.depth));
+  const container = reached.found ? reached.value : undefined;
+  switch (result.reason) {
+    case "invalid-index":
       throw new JsonPointerError(
-        `Invalid pointer: undefined segment at index ${i}`,
-        formatPointer(segments.slice(0, i + 1)),
+        segment === "-"
+          ? "Cannot resolve '-' array index during read operation"
+          : `Invalid array index '${segment}': must be non-negative integer without leading zeros`,
+        at,
       );
-    }
-
-    if (current === null || current === undefined) {
+    case "missing":
       throw new JsonPointerError(
-        `Cannot resolve pointer at segment '${segment}': current value is null/undefined`,
-        formatPointer(segments.slice(0, i + 1)),
+        Array.isArray(container)
+          ? `Array index ${
+            parseInt(segment, 10)
+          } out of bounds (array length: ${container.length})`
+          : `Property '${segment}' not found in object`,
+        at,
       );
-    }
-
-    if (Array.isArray(current)) {
-      // Array index
-      if (segment === "-") {
-        // Special case: "-" refers to the (nonexistent) element after the last
-        throw new JsonPointerError(
-          "Cannot resolve '-' array index during read operation",
-          formatPointer(segments.slice(0, i + 1)),
-        );
-      }
-
-      // RFC 6901: Array indices must be non-negative integers without leading zeros.
-      // Valid: "0", "1", "12", "123"
-      // Invalid: "01", "1.5", "-1", " 1", "1 ", "1a"
-      if (!isValidArrayIndex(segment)) {
-        throw new JsonPointerError(
-          `Invalid array index '${segment}': must be non-negative integer without leading zeros`,
-          formatPointer(segments.slice(0, i + 1)),
-        );
-      }
-
-      const index = parseInt(segment, 10);
-
-      if (index >= current.length) {
-        throw new JsonPointerError(
-          `Array index ${index} out of bounds (array length: ${current.length})`,
-          formatPointer(segments.slice(0, i + 1)),
-        );
-      }
-
-      current = current[index];
-    } else if (isRecord(current)) {
-      // Object property
-      if (!Object.hasOwn(current, segment)) {
-        throw new JsonPointerError(
-          `Property '${segment}' not found in object`,
-          formatPointer(segments.slice(0, i + 1)),
-        );
-      }
-      current = current[segment];
-    } else {
+    case "not-a-container":
       throw new JsonPointerError(
-        `Cannot resolve pointer at segment '${segment}': current value is not an object or array`,
-        formatPointer(segments.slice(0, i + 1)),
+        container === null || container === undefined
+          ? `Cannot resolve pointer at segment '${segment}': current value is null/undefined`
+          : `Cannot resolve pointer at segment '${segment}': current value is not an object or array`,
+        at,
       );
-    }
   }
-
-  return current;
 }
 
 /**

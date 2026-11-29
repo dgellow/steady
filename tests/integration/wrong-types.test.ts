@@ -182,7 +182,6 @@ async function exercise(body: Doc, version: string): Promise<Outcome> {
       format: "json",
     });
     const analysis = analyzeSpec(spec, {
-      baseUri: "file:///wrong-types.json",
       defaultedFields,
       shapeProblems,
     });

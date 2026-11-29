@@ -1,5 +1,13 @@
 import { assertEquals, assertStrictEquals } from "@std/assert";
-import { extendPath, linkPath, pathOf, ROOT } from "./path-link.ts";
+import { formatFragmentPointer } from "./json-pointer.ts";
+import {
+  extendPath,
+  formatLink,
+  linkPath,
+  type PathLink,
+  pathOf,
+  ROOT,
+} from "./path-link.ts";
 
 Deno.test("PathLink - the root is the empty path", () => {
   assertEquals(pathOf(ROOT), []);
@@ -47,4 +55,28 @@ Deno.test("PathLink - depth does not use the call stack", () => {
   let at = ROOT;
   for (let i = 0; i < 200_000; i++) at = extendPath(at, "x");
   assertEquals(pathOf(at).length, 200_000);
+});
+
+Deno.test("formatLink - equals formatFragmentPointer(pathOf(link)) for every link", () => {
+  const segments = ["a", "~", "/", "~1", "a/b~c", "", "0", "ünï", "%20"];
+  const links: (PathLink | null)[] = [ROOT];
+  // Every path of up to three segments from the list, sharing parents.
+  for (let depth = 0; depth < 3; depth++) {
+    for (const parent of [...links]) {
+      for (const segment of segments) links.push(extendPath(parent, segment));
+    }
+  }
+  for (const link of links) {
+    assertEquals(formatLink(link), formatFragmentPointer(pathOf(link)));
+  }
+  // A second time, from the cache.
+  for (const link of links) {
+    assertEquals(formatLink(link), formatFragmentPointer(pathOf(link)));
+  }
+});
+
+Deno.test("formatLink - deep chains do not use the call stack", () => {
+  let at: PathLink | null = ROOT;
+  for (let i = 0; i < 100_000; i++) at = extendPath(at, "x");
+  assertEquals(formatLink(at).length, 1 + 100_000 * 2);
 });

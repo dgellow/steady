@@ -26,7 +26,6 @@ async function startServer(document: string): Promise<{
     format: "json",
   });
   const analysis = analyzeSpec(spec, {
-    baseUri: "file:///hostile.json",
     defaultedFields,
   });
   const server = new MockServer(spec, {
@@ -117,7 +116,6 @@ Deno.test("a chain of 100 000 $refs loads", async () => {
     format: "json",
   });
   const analysis = analyzeSpec(spec, {
-    baseUri: "file:///hostile.json",
     defaultedFields,
   });
   assertEquals(analysis.fatal, false);

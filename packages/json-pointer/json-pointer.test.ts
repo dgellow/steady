@@ -10,6 +10,7 @@ import {
   parsePointer,
   type PointerPath,
   resolve,
+  resolvePath,
   set,
   unescapeSegment,
 } from "./json-pointer.ts";
@@ -491,4 +492,55 @@ Deno.test("PointerPath append via spread produces a new FragmentPointer", () => 
   );
   // base is not mutated
   assertEquals(base.length, 2);
+});
+
+// ── resolvePath: lookup by segments, without throwing ───────────────
+
+Deno.test("resolvePath - finds the value at a path", () => {
+  const document = { a: { b: [10, { c: "x" }] } };
+  assertEquals(resolvePath(document, []), { found: true, value: document });
+  assertEquals(resolvePath(document, ["a", "b", "1", "c"]), {
+    found: true,
+    value: "x",
+  });
+});
+
+Deno.test("resolvePath - says where and why a path is missing", () => {
+  const document = { a: { b: [10] }, s: "text", n: null };
+  assertEquals(resolvePath(document, ["a", "x"]), {
+    found: false,
+    depth: 1,
+    reason: "missing",
+  });
+  assertEquals(resolvePath(document, ["a", "b", "1"]), {
+    found: false,
+    depth: 2,
+    reason: "missing",
+  });
+  assertEquals(resolvePath(document, ["a", "b", "01"]), {
+    found: false,
+    depth: 2,
+    reason: "invalid-index",
+  });
+  assertEquals(resolvePath(document, ["a", "b", "-"]), {
+    found: false,
+    depth: 2,
+    reason: "invalid-index",
+  });
+  assertEquals(resolvePath(document, ["s", "length"]), {
+    found: false,
+    depth: 1,
+    reason: "not-a-container",
+  });
+  assertEquals(resolvePath(document, ["n", "x"]), {
+    found: false,
+    depth: 1,
+    reason: "not-a-container",
+  });
+});
+
+Deno.test("resolvePath - only own members are found", () => {
+  for (const name of ["toString", "constructor", "__proto__"]) {
+    assertEquals(resolvePath({}, [name]).found, false, name);
+  }
 });

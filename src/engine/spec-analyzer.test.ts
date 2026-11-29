@@ -939,7 +939,10 @@ Deno.test("E1005 - suppresses multiple independent optional cycles", () => {
 
 // ── E1004: external refs are ignored ────────────────────────────────
 
-Deno.test("E1004 - external refs (non-#) are not flagged as unresolved", () => {
+// Steady reads one document: a reference to another file or URL is not
+// loaded (owner's decision, 2026-11-29, SAM-959). It is reported, so the
+// author knows to bundle the spec.
+Deno.test("E1004 - a reference to another document is reported", () => {
   const spec = minimalSpec({
     paths: {
       "/users": {
@@ -960,8 +963,12 @@ Deno.test("E1004 - external refs (non-#) are not flagged as unresolved", () => {
   });
 
   const result = analyzeSpec(spec);
-  const e1004 = result.diagnostics.filter((d) => d.code === "E1004");
-  assertEquals(e1004.length, 0);
+  const d = singleDiag(result.diagnostics, "E1004");
+  assertEquals(
+    d.message,
+    "Reference to another document: other-file.yaml#/components/schemas/User",
+  );
+  assertEquals(result.fatal, true);
 });
 
 // ── E1012: exclusive bounds (numeric, 3.1.x style) ─────────────────
