@@ -130,6 +130,7 @@ export function analyzeSpec(
   );
   diagnostics.push(...checkKeywordsNotEvaluated(walkResult.schemas));
   diagnostics.push(...checkIgnoredHeaders(walkResult.ignoredHeaders));
+  diagnostics.push(...checkMisplacedStyles(walkResult.misplacedStyles));
   timer?.stop("constraints");
 
   const fatal = diagnostics.some((d) => {
@@ -916,8 +917,28 @@ interface WalkResult {
   schemas: Array<{ schema: Record<string, unknown>; pointer: FragmentPointer }>;
   /** Header declarations OpenAPI ignores, in document order. */
   ignoredHeaders: IgnoredHeader[];
+  misplacedStyles: MisplacedStyle[];
   docIndex: DocIndex;
 }
+
+/** A parameter whose style OpenAPI does not define for its location. */
+interface MisplacedStyle {
+  name: string;
+  in: string;
+  style: string;
+  pointer: FragmentPointer;
+}
+
+/**
+ * The styles OpenAPI defines for each location (Parameter Object, Style
+ * Values, 3.0.3 to 3.1.1), the first one the default.
+ */
+const STYLES_BY_LOCATION: Readonly<Record<string, readonly string[]>> = {
+  path: ["simple", "label", "matrix"],
+  query: ["form", "spaceDelimited", "pipeDelimited", "deepObject"],
+  header: ["simple"],
+  cookie: ["form"],
+};
 
 interface IgnoredHeader {
   declaration: HeaderDeclaration;
@@ -930,9 +951,24 @@ function walkSpec(spec: OpenAPIRaw): WalkResult {
   const refs: RefInfo[] = [];
   const schemas: WalkResult["schemas"] = [];
   const ignoredHeaders: IgnoredHeader[] = [];
+  const misplacedStyles: MisplacedStyle[] = [];
   const docIndex = indexDocument(spec, {
     object(node, kind, at) {
       if (kind === "Parameter") {
+        const allowed = typeof node.in === "string"
+          ? STYLES_BY_LOCATION[node.in]
+          : undefined;
+        if (
+          allowed !== undefined && typeof node.style === "string" &&
+          typeof node.name === "string" && !allowed.includes(node.style)
+        ) {
+          misplacedStyles.push({
+            name: node.name,
+            in: String(node.in),
+            style: node.style,
+            pointer: formatLink(linkPath(["style"], at)),
+          });
+        }
         if (
           node.in === "header" && typeof node.name === "string" &&
           isIgnoredHeader("parameter", node.name)
@@ -969,7 +1005,32 @@ function walkSpec(spec: OpenAPIRaw): WalkResult {
       schemas.push({ schema, pointer: formatLink(at) });
     },
   });
-  return { refs, schemas, ignoredHeaders, docIndex };
+  return { refs, schemas, ignoredHeaders, misplacedStyles, docIndex };
+}
+
+// ── E1028: Parameter style not defined for its location ─────────────
+
+function checkMisplacedStyles(found: MisplacedStyle[]): Diagnostic[] {
+  return found.map(({ name, in: location, style, pointer }) => {
+    const allowed = STYLES_BY_LOCATION[location] ?? [];
+    const fallback = allowed[0] ?? "the default";
+    return specDiagnostic(
+      "E1028",
+      pointer,
+      `Parameter "${name}" in ${location} has style ${
+        JSON.stringify(style)
+      }, which OpenAPI does not define for ${location} parameters (${
+        allowed.join(", ")
+      }). Steady reads it in ${fallback} style`,
+      {
+        suggestion: `Use one of ${
+          allowed.join(", ")
+        }, or remove style to use ${fallback}`,
+        expected: allowed,
+        actual: style,
+      },
+    );
+  });
 }
 
 // ── E1026: Header declarations OpenAPI ignores ──────────────────────

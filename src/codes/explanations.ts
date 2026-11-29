@@ -638,6 +638,29 @@ const EXPLANATIONS: Record<ECode, Explanation> = {
     seeAlso: ["E1021"],
   },
 
+  E1028: {
+    description:
+      "A parameter has a style that OpenAPI does not define for its\n" +
+      "location. The Style Values table of the Parameter Object allows:\n" +
+      "  path     simple, label, matrix\n" +
+      "  query    form, spaceDelimited, pipeDelimited, deepObject\n" +
+      "  header   simple\n" +
+      "  cookie   form\n" +
+      "Steady reads the parameter in the first style of its location.",
+    reasoning: "This is a spec issue. An SDK generator may serialize such a\n" +
+      "parameter in a way of its own, and a request Steady reads in the\n" +
+      "default style can then look wrong.",
+    example: "  parameters:\n" +
+      "    - name: ids\n" +
+      "      in: path\n" +
+      "      style: form              # not defined for path\n" +
+      "      schema: { type: array, items: { type: string } }",
+    fix: "Use a style of the parameter's location, or remove style to use\n" +
+      "the default (simple for path and header, form for query and\n" +
+      "cookie).",
+    seeAlso: ["E3014"],
+  },
+
   // ── E2xxx: Routing ──────────────────────────────────────────────────
 
   E2001: {
