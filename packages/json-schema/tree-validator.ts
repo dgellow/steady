@@ -24,6 +24,7 @@ import {
   parseFragmentPointer,
   type PointerPath,
 } from "@steady/json-pointer";
+import { jsonEqual, jsonKey } from "./json-equal.ts";
 import { isSchema } from "./types.ts";
 import type { Schema } from "./types.ts";
 import type { SchemaRegistry } from "./schema-registry.ts";
@@ -671,7 +672,7 @@ export class TreeValidator {
     dataPath: string[],
     errors: ValidationNode[],
   ): void {
-    if (!enumValues.some((v) => deepEqual(v, data))) {
+    if (!enumValues.some((v) => jsonEqual(v, data))) {
       errors.push({
         valid: false,
         keyword: "enum",
@@ -690,7 +691,7 @@ export class TreeValidator {
     dataPath: string[],
     errors: ValidationNode[],
   ): void {
-    if (!deepEqual(data, constValue)) {
+    if (!jsonEqual(data, constValue)) {
       errors.push({
         valid: false,
         keyword: "const",
@@ -922,7 +923,7 @@ export class TreeValidator {
     if (schema.uniqueItems === true) {
       const seen = new Set<string>();
       for (let i = 0; i < data.length; i++) {
-        const key = canonicalJson(data[i]);
+        const key = jsonKey(data[i]);
         if (seen.has(key)) {
           errors.push({
             valid: false,
@@ -1231,48 +1232,6 @@ function characterCount(value: string): number {
   let count = 0;
   for (const _ of value) count++;
   return count;
-}
-
-function deepEqual(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (a === null || b === null) return false;
-  if (typeof a !== typeof b) return false;
-
-  if (Array.isArray(a) && Array.isArray(b)) {
-    if (a.length !== b.length) return false;
-    return a.every((item, i) => deepEqual(item, b[i]));
-  }
-
-  if (isPlainObject(a) && isPlainObject(b)) {
-    const aKeys = Object.keys(a);
-    const bKeys = Object.keys(b);
-    if (aKeys.length !== bKeys.length) return false;
-    return aKeys.every((key) => key in b && deepEqual(a[key], b[key]));
-  }
-
-  return false;
-}
-
-/**
- * Create a canonical JSON string with sorted object keys.
- * Ensures objects with the same content but different key order
- * produce identical strings for comparison.
- */
-function canonicalJson(value: unknown): string {
-  if (value === null || typeof value !== "object") {
-    return JSON.stringify(value);
-  }
-
-  if (Array.isArray(value)) {
-    return "[" + value.map(canonicalJson).join(",") + "]";
-  }
-
-  if (!isPlainObject(value)) return JSON.stringify(value);
-  const keys = Object.keys(value).sort();
-  const pairs = keys.map((k) =>
-    JSON.stringify(k) + ":" + canonicalJson(value[k])
-  );
-  return "{" + pairs.join(",") + "}";
 }
 
 /**

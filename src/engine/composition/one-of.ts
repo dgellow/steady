@@ -13,6 +13,7 @@
  */
 
 import { getOwn, isPlainObject } from "@steady/json-pointer";
+import { jsonEqual } from "@steady/json-schema";
 import type { Diagnostic } from "../../diagnostic.ts";
 import type { CompositionContext, InterpretResult } from "../types.ts";
 import { getCode } from "../../codes/registry.ts";
@@ -166,13 +167,13 @@ function resolveVariantIndex(
 
     if (propSchema.const !== undefined) {
       validValues.push(propSchema.const);
-      if (propSchema.const === value) {
+      if (jsonEqual(propSchema.const, value)) {
         return { variantIndex: i, validValues };
       }
     }
     if (Array.isArray(propSchema.enum)) {
       validValues.push(...propSchema.enum);
-      if (propSchema.enum.includes(value)) {
+      if (propSchema.enum.some((v) => jsonEqual(v, value))) {
         return { variantIndex: i, validValues };
       }
     }

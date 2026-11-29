@@ -57,6 +57,9 @@ export {
   isObjectSchema,
 } from "./schema-utils.ts";
 
+// Equality of JSON values (2020-12 Core section 4.2.2)
+export { jsonEqual, jsonKey } from "./json-equal.ts";
+
 // What each keyword holds, and the traversal that follows it
 export { type Keyword, KEYWORDS, type ValueRule } from "./schema-keywords.ts";
 export {
