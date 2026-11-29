@@ -33,7 +33,11 @@ import {
   parseAccept,
 } from "../media-type.ts";
 import type { AcceptEntry, MediaTypeEssence } from "../media-type.ts";
-import { encodeHeaderText, encodeUriReference } from "../http-header.ts";
+import {
+  encodeHeaderText,
+  encodeHeaderTextWithin,
+  encodeUriReference,
+} from "../http-header.ts";
 
 /** Location of a redirect whose spec gives none (E1017). */
 const SYNTHETIC_LOCATION = "/_x-steady/redirected";
@@ -433,6 +437,18 @@ function declaredLocation(
  * Path and message can quote the request, so they go through
  * encodeHeaderText. Clients read them back with a percent-decoder.
  */
+/**
+ * Diagnostics described in headers, and the length of a path and of a
+ * message there. HTTP clients bound the response head: Python's
+ * http.client refuses more than 100 header lines, Node's fetch (undici)
+ * more than 16 KiB. Ten diagnostics are 30 lines and at most about 7 KiB.
+ * X-Steady-Error-Count is the true count; the full list is in the body of
+ * a rejection, the session report and the log.
+ */
+const MAX_DIAGNOSTIC_HEADERS = 10;
+const MAX_PATH_LENGTH = 256;
+const MAX_MESSAGE_LENGTH = 384;
+
 export function addDiagnosticHeaders(
   response: Response,
   diagnostics: Diagnostic[],
@@ -443,16 +459,16 @@ export function addDiagnosticHeaders(
   newHeaders.set("X-Steady-Request-Valid", hasSdkIssues ? "false" : "true");
   newHeaders.set("X-Steady-Error-Count", String(diagnostics.length));
 
-  diagnostics.forEach((d, i) => {
+  diagnostics.slice(0, MAX_DIAGNOSTIC_HEADERS).forEach((d, i) => {
     const n = i + 1;
     newHeaders.set(`X-Steady-Error-${n}-Code`, d.code);
     newHeaders.set(
       `X-Steady-Error-${n}-Path`,
-      encodeHeaderText(d.requestPath),
+      encodeHeaderTextWithin(d.requestPath, MAX_PATH_LENGTH),
     );
     newHeaders.set(
       `X-Steady-Error-${n}-Message`,
-      encodeHeaderText(d.message),
+      encodeHeaderTextWithin(d.message, MAX_MESSAGE_LENGTH),
     );
   });
 
