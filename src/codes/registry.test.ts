@@ -39,6 +39,7 @@ const EXPECTED: Record<string, string[]> = {
     "E1018",
     "E1020",
     "E1021",
+    "E1028",
   ],
   "spec-issue/info": ["E1015", "E1024", "E1026"],
 

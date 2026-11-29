@@ -56,6 +56,7 @@ export type ECode =
   | "E1025"
   | "E1026"
   | "E1027"
+  | "E1028"
   // E2xxx: Routing
   | "E2001"
   | "E2002"
@@ -259,6 +260,12 @@ const CODES: Record<ECode, ECodeDefinition> = {
   E1027: {
     title: "Path does not start with /",
     severity: "error",
+    category: "spec-issue",
+    context: "startup",
+  },
+  E1028: {
+    title: "Parameter style not defined for its location",
+    severity: "warning",
     category: "spec-issue",
     context: "startup",
   },

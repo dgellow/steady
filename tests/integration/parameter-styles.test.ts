@@ -251,3 +251,44 @@ Deno.test("path: a label or matrix value without its prefix is E3014", async () 
     });
   }
 });
+
+Deno.test("a style OpenAPI does not define for the location is E1028, and read in the default style", async () => {
+  const param = (name: string, location: Location, style: string) => ({
+    name,
+    in: location,
+    required: true,
+    style,
+    schema: { type: "array", items: { type: "string" } },
+  });
+  const spec = {
+    openapi: "3.1.0",
+    info: { title: "styles", version: "1" },
+    paths: {
+      "/p/{a}": {
+        get: {
+          parameters: [
+            param("a", "path", "form"),
+            param("b", "query", "simple"),
+            param("c", "header", "form"),
+            param("d", "cookie", "simple"),
+            param("e", "query", "pipeDelimited"),
+          ],
+          responses: { "200": { description: "ok" } },
+        },
+      },
+    },
+  };
+  await withSteady(spec, async (s) => {
+    assertEquals(s.startupCodes, ["E1028", "E1028", "E1028", "E1028"]);
+    assertEquals(s.startupPointers, [
+      "#/paths/~1p~1{a}/get/parameters/0/style",
+      "#/paths/~1p~1{a}/get/parameters/1/style",
+      "#/paths/~1p~1{a}/get/parameters/2/style",
+      "#/paths/~1p~1{a}/get/parameters/3/style",
+    ]);
+    const reply = await s.send("GET", "/p/x,y?b=1&b=2&e=3%7C4", {
+      headers: { c: "5,6", cookie: "d=7" },
+    });
+    assertEquals(reply.status, 200, reply.body);
+  });
+});
