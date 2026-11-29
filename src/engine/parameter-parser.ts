@@ -48,35 +48,219 @@ export interface ParsedParam {
   value?: unknown;
 }
 
-// ── Non-query parameter deserialization ────────────────────────────
+// ── Path parameter deserialization ─────────────────────────────────
+
+/** A parameter's value as its style reads it, or why it cannot be read. */
+export type Deserialized =
+  | { ok: true; value: unknown }
+  | { ok: false; reason: string };
 
 /**
- * Deserialize a non-query parameter (header, path, cookie) value.
+ * Deserialize a path parameter from its segment as the request sends it,
+ * percent-encoded (`matchPathSegments` keeps the encoding).
  *
- * Unlike query/form params which have multiple serialization formats
- * (repeat, comma, pipe, brackets, etc.), non-query params are always
- * comma-separated per the OpenAPI spec and HTTP standards:
+ * Path styles are RFC 6570 expansions (Parameter Object, Style Values):
+ * `simple` (section 3.2.2), `label` (3.2.5) and `matrix` (3.2.7). Their
+ * delimiters (`,` `.` `;` `=`) appear as is and a delimiter inside a value
+ * is percent-encoded, so the segment is split first and each part decoded
+ * after. The forms are those of the Style Examples table as 3.0.4 and
+ * 3.1.1 give it (they correct the label cells of 3.0.3 and 3.1.0 to RFC
+ * 6570); for `color`:
  *
- * - Headers: restricted to style=simple (OpenAPI 3.x spec, "Style Values" table)
- * - Path: defaults to style=simple (label/matrix exist but are rare)
- * - Cookies: restricted to style=form (single string value)
+ *   simple        blue   blue,black,brown       R,100,G,200,B,150
+ *   simple  *     blue   blue,black,brown       R=100,G=200,B=150
+ *   label         .blue  .blue,black,brown      .R,100,G,200,B,150
+ *   label   *     .blue  .blue.black.brown      .R=100.G=200.B=150
+ *   matrix        ;color=blue  ;color=blue,black,brown  ;color=R,100,G,200,B,150
+ *   matrix  *     ;color=blue  ;color=blue;color=black;color=brown  ;R=100;G=200;B=150
  *
- * HTTP itself constrains header values to comma-separated lists (RFC 9110
- * Section 5.3). Every major SDK generator (OpenAPI Generator, Speakeasy,
- * Swagger Codegen) uses .join(",") for header arrays. API gateways (Kong,
- * AWS API Gateway, Apigee) all treat header arrays as comma-separated.
- * No real-world APIs use pipe, space, or bracket formats for headers.
+ * (`*`: explode.) A style the path does not allow is read as `simple`;
+ * the startup analysis reports it.
+ */
+export function deserializePathParam(
+  raw: string,
+  param: ResolvedParameter,
+): Deserialized {
+  const schema = param.schema;
+  const shape = !schema || typeof schema === "boolean"
+    ? "scalar"
+    : isArraySchema(schema)
+    ? "array"
+    : isObjectSchema(schema)
+    ? "object"
+    : "scalar";
+  // "When style is form, the default value is true. For all other styles,
+  // the default value is false." (explode)
+  const explode = param.explode ?? false;
+  const style = param.style ?? "simple";
+
+  let read: Deserialized;
+  try {
+    switch (style) {
+      case "label":
+        read = readLabel(raw, shape, explode);
+        break;
+      case "matrix":
+        read = readMatrix(raw, param.name, shape, explode);
+        break;
+      default:
+        read = readSimple(raw, shape, explode);
+    }
+  } catch (error) {
+    // A part that does not percent-decode. The router matches no template
+    // for such a segment, so this is a value from another caller.
+    if (!(error instanceof URIError)) throw error;
+    return { ok: false, reason: "it is not valid percent-encoding" };
+  }
+  if (!read.ok || !schema || typeof schema === "boolean") return read;
+  return {
+    ok: true,
+    value: shape === "scalar" && typeof read.value === "string"
+      ? coerceScalar(read.value, schema)
+      : coerceDeep(read.value, schema),
+  };
+}
+
+type Shape = "scalar" | "array" | "object";
+
+/** Split `text` at `delimiter`; nothing for the empty string. */
+function split(text: string, delimiter: string): string[] {
+  return text === "" ? [] : text.split(delimiter);
+}
+
+/** `["R", "100", "G", "200"]` to `{R: "100", G: "200"}`, each part decoded. */
+function alternating(parts: readonly string[]): Record<string, string> {
+  const object: Record<string, string> = Object.create(null);
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const key = parts[i];
+    const value = parts[i + 1];
+    if (key !== undefined && value !== undefined) {
+      object[decodeURIComponent(key)] = decodeURIComponent(value);
+    }
+  }
+  return object;
+}
+
+/** `["R=100", "G=200"]` to `{R: "100", G: "200"}`, each part decoded. */
+function pairs(parts: readonly string[]): Record<string, string> {
+  const object: Record<string, string> = Object.create(null);
+  for (const part of parts) {
+    const eq = part.indexOf("=");
+    if (eq === -1) continue;
+    object[decodeURIComponent(part.slice(0, eq))] = decodeURIComponent(
+      part.slice(eq + 1),
+    );
+  }
+  return object;
+}
+
+/** A value of one shape read from the text after a style's prefix. */
+function readValue(
+  text: string,
+  shape: Shape,
+  itemDelimiter: string,
+  pairDelimiter: string,
+  explodedObject: boolean,
+): Deserialized {
+  switch (shape) {
+    case "scalar":
+      return { ok: true, value: decodeURIComponent(text) };
+    case "array":
+      return {
+        ok: true,
+        value: split(text, itemDelimiter).map((part) =>
+          decodeURIComponent(part)
+        ),
+      };
+    case "object":
+      return {
+        ok: true,
+        value: explodedObject
+          ? pairs(split(text, pairDelimiter))
+          : alternating(split(text, itemDelimiter)),
+      };
+  }
+}
+
+function readSimple(raw: string, shape: Shape, explode: boolean): Deserialized {
+  return readValue(raw, shape, ",", ",", explode);
+}
+
+function readLabel(raw: string, shape: Shape, explode: boolean): Deserialized {
+  if (!raw.startsWith(".")) {
+    return { ok: false, reason: 'a label value starts with "."' };
+  }
+  const delimiter = explode ? "." : ",";
+  return readValue(raw.slice(1), shape, delimiter, ".", explode);
+}
+
+function readMatrix(
+  raw: string,
+  name: string,
+  shape: Shape,
+  explode: boolean,
+): Deserialized {
+  if (!raw.startsWith(";")) {
+    return { ok: false, reason: 'a matrix value starts with ";"' };
+  }
+  const parts = raw.slice(1).split(";");
+
+  // ;R=100;G=200;B=150
+  if (explode && shape === "object") return { ok: true, value: pairs(parts) };
+
+  // ;color=blue;color=black;color=brown
+  if (explode && shape === "array") {
+    const values: string[] = [];
+    for (const part of parts) {
+      const value = valueOfNamed(part, name);
+      if (value === null) {
+        return { ok: false, reason: `each part is ";${name}=<value>"` };
+      }
+      values.push(decodeURIComponent(value));
+    }
+    return { ok: true, value: values };
+  }
+
+  // ;color=blue, ;color=blue,black,brown, ;color=R,100,G,200,B,150
+  const [only, ...rest] = parts;
+  const value = only === undefined || rest.length > 0
+    ? null
+    : valueOfNamed(only, name);
+  if (value === null) {
+    return { ok: false, reason: `a matrix value is ";${name}=<value>"` };
+  }
+  return readValue(value, shape, ",", ",", false);
+}
+
+/**
+ * The value of `name=value`, or "" for `name` alone (an empty value, RFC
+ * 6570: "{;empty}" is ";empty"). Null when the part names something else.
+ */
+function valueOfNamed(part: string, name: string): string | null {
+  const eq = part.indexOf("=");
+  const partName = decodeURIComponent(eq === -1 ? part : part.slice(0, eq));
+  if (partName !== name) return null;
+  return eq === -1 ? "" : part.slice(eq + 1);
+}
+
+// ── Header and cookie parameter deserialization ────────────────────
+
+/**
+ * Deserialize a header or cookie parameter value.
  *
- * No user-configurable format flags are needed here (unlike query params)
- * because there is only one valid serialization.
+ * Headers have one style, `simple`; cookies `form`. Their values are not
+ * percent-decoded: OpenAPI notes that RFC 6570's percent-encoding "is not
+ * always appropriate" for them, and that `form` for cookies is
+ * implementation-defined (3.1.1, Appendix D). Every major SDK generator
+ * (OpenAPI Generator, Speakeasy, Swagger Codegen) joins header arrays with
+ * ",", as HTTP lists are (RFC 9110, section 5.3).
  *
- * Serialization per OpenAPI 3.x spec:
  *   Array  (any explode):    "blue,black,brown"
  *   Object (explode=false):  "R,100,G,200,B,150"
  *   Object (explode=true):   "R=100,G=200,B=150"
  *   Scalar:                  "blue"
  */
-export function deserializeNonQueryParam(
+export function deserializeHeaderOrCookieParam(
   raw: string,
   param: ResolvedParameter,
 ): unknown {
@@ -88,7 +272,7 @@ export function deserializeNonQueryParam(
 
   if (!isArray && !isObj) return coerceScalar(raw, schema);
 
-  // simple (header/path default): explode defaults to false
+  // simple (header default): explode defaults to false
   // form (cookie default): explode defaults to true
   const style = param.style ?? (param.in === "cookie" ? "form" : "simple");
   const explode = param.explode ?? (style === "form");

@@ -112,6 +112,8 @@ const VALID_ARRAY_FORMATS_SET: ReadonlySet<string> = new Set(
  * - 'auto': read from OpenAPI spec's style/explode (default)
  * - 'flat': role=admin&firstName=Alex (style=form, explode=true)
  * - 'flat-comma': id=role,admin,firstName,Alex (style=form, explode=false)
+ * - 'flat-space': id=role%20admin%20firstName%20Alex (style=spaceDelimited)
+ * - 'flat-pipe': id=role|admin|firstName|Alex (style=pipeDelimited)
  * - 'brackets': id[role]=admin&id[firstName]=Alex (style=deepObject)
  * - 'dots': id.role=admin&id.firstName=Alex (non-standard, SDK compat)
  */
@@ -119,6 +121,8 @@ export type QueryObjectFormat =
   | "auto"
   | "flat"
   | "flat-comma"
+  | "flat-space"
+  | "flat-pipe"
   | "brackets"
   | "dots";
 
@@ -127,6 +131,8 @@ export const VALID_OBJECT_FORMATS: readonly QueryObjectFormat[] = [
   "auto",
   "flat",
   "flat-comma",
+  "flat-space",
+  "flat-pipe",
   "brackets",
   "dots",
 ] as const;

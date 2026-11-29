@@ -674,6 +674,8 @@ Validator Options:
                              - auto: read from OpenAPI spec's style/explode (default)
                              - flat: role=admin&firstName=Alex (style=form, explode=true)
                              - flat-comma: id=role,admin,firstName,Alex (style=form, explode=false)
+                             - flat-space: id=role%20admin%20firstName%20Alex (style=spaceDelimited)
+                             - flat-pipe: id=role|admin|firstName|Alex (style=pipeDelimited)
                              - brackets: id[role]=admin&id[firstName]=Alex (style=deepObject)
                              - dots: id.role=admin&id.firstName=Alex (non-standard, SDK compat)
 
@@ -691,6 +693,8 @@ Validator Options:
                              - auto: read from OpenAPI spec's style/explode (default)
                              - flat: name=sam&age=30 (style=form, explode=true)
                              - flat-comma: id=role,admin,firstName,Alex (style=form, explode=false)
+                             - flat-space: id=role%20admin (style=spaceDelimited)
+                             - flat-pipe: id=role|admin (style=pipeDelimited)
                              - brackets: user[name]=sam (style=deepObject)
                              - dots: user.name=sam (non-standard, SDK compat)
 

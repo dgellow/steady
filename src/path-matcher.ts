@@ -104,8 +104,26 @@ export function matchCompiledPath(
  * Match the segments of a request path (see `splitPath`) against a compiled
  * path pattern. For matching one path against many patterns: split once.
  *
+ * Parameter values are returned as the request has them, percent-encoded:
+ * a style splits a value at its delimiters before the parts are decoded
+ * (`deserializePathParam`), so an encoded delimiter in a value stays part
+ * of it. A value that does not decode matches no template.
+ *
  * @returns Extracted path parameters if matched, null if no match
  */
+/**
+ * Whether percent-decoding `value` succeeds. A value that does not decode
+ * matches no template.
+ */
+function isDecodable(value: string): boolean {
+  try {
+    decodeURIComponent(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function matchPathSegments(
   requestSegments: readonly string[],
   compiled: CompiledPathPattern,
@@ -127,13 +145,8 @@ export function matchPathSegments(
     }
 
     if (compiledSeg.type === "param") {
-      // Parameter segment - extract the value
-      try {
-        params[compiledSeg.name] = decodeURIComponent(requestSeg);
-      } catch {
-        // Invalid percent encoding - treat as no match
-        return null;
-      }
+      if (!isDecodable(requestSeg)) return null;
+      params[compiledSeg.name] = requestSeg;
     } else if (compiledSeg.type === "mixed") {
       // Mixed segment: prefix{param}suffix
       const { prefix, paramName, suffix } = compiledSeg;
@@ -145,13 +158,8 @@ export function matchPathSegments(
         prefix.length,
         requestSeg.length - suffix.length,
       );
-
-      try {
-        params[paramName] = decodeURIComponent(rawValue);
-      } catch {
-        // Invalid percent encoding - treat as no match
-        return null;
-      }
+      if (!isDecodable(rawValue)) return null;
+      params[paramName] = rawValue;
     } else if (compiledSeg.value !== requestSeg) {
       // Literal segment must match exactly
       return null;

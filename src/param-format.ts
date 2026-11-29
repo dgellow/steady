@@ -25,6 +25,23 @@ export type { QueryArrayFormat, QueryObjectFormat };
 export type ConcreteArrayFormat = Exclude<QueryArrayFormat, "auto">;
 export type ConcreteObjectFormat = Exclude<QueryObjectFormat, "auto">;
 
+/** Object formats whose members are all in the parameter's own value. */
+export type DelimitedObjectFormat = "flat-comma" | "flat-space" | "flat-pipe";
+export type FlatObjectFormat = "flat" | DelimitedObjectFormat;
+
+/** The delimiter between the keys and values of a delimited object. */
+const OBJECT_DELIMITERS: Readonly<Record<DelimitedObjectFormat, string>> = {
+  "flat-comma": ",",
+  "flat-space": " ",
+  "flat-pipe": "|",
+};
+
+function isFlatObjectFormat(
+  format: ConcreteObjectFormat,
+): format is FlatObjectFormat {
+  return format === "flat" || Object.hasOwn(OBJECT_DELIMITERS, format);
+}
+
 /**
  * A parameter's wire encoding, determined by (schema type + format flags).
  *
@@ -35,7 +52,7 @@ export type ConcreteObjectFormat = Exclude<QueryObjectFormat, "auto">;
 export type ParamEncoding =
   | { kind: "scalar" }
   | { kind: "flat-array"; arrayFmt: ConcreteArrayFormat }
-  | { kind: "flat-object"; objectFmt: "flat" | "flat-comma" }
+  | { kind: "flat-object"; objectFmt: FlatObjectFormat }
   | { kind: "nested"; objectFmt: "dots" | "brackets" };
 
 /**
@@ -70,7 +87,7 @@ export function resolveParamEncoding(
   }
 
   // Flat object formats
-  if (isObject && (objectFmt === "flat" || objectFmt === "flat-comma")) {
+  if (isObject && isFlatObjectFormat(objectFmt)) {
     return { kind: "flat-object", objectFmt };
   }
 
@@ -170,6 +187,10 @@ export function resolveObjectFormat(
   switch (s) {
     case "form":
       return e ? "flat" : "flat-comma";
+    case "spaceDelimited":
+      return "flat-space";
+    case "pipeDelimited":
+      return "flat-pipe";
     case "deepObject":
       return "brackets";
     default:
@@ -239,10 +260,11 @@ export function hasParamValue(
       if (encoding.objectFmt === "flat") {
         return source.get(name) !== null;
       }
-      // flat-comma: value must contain a comma
+      // A delimited object: the value must contain its delimiter
       {
         const value = source.get(name);
-        return value !== null && value.includes(",");
+        return value !== null &&
+          value.includes(OBJECT_DELIMITERS[encoding.objectFmt]);
       }
 
     case "nested": {
@@ -469,12 +491,15 @@ export function parseObjectValue(
       return result;
     }
 
-    case "flat-comma": {
-      // id=role,admin,firstName,Alex -> {role: "admin", firstName: "Alex"}
+    case "flat-comma":
+    case "flat-space":
+    case "flat-pipe": {
+      // id=role,admin,firstName,Alex -> {role: "admin", firstName: "Alex"},
+      // with a space or a pipe for spaceDelimited and pipeDelimited
       const value = source.get(name);
       if (!value) return result;
 
-      const parts = value.split(",");
+      const parts = value.split(OBJECT_DELIMITERS[format]);
       for (let i = 0; i < parts.length - 1; i += 2) {
         const key = parts[i];
         const val = parts[i + 1];
@@ -569,6 +594,8 @@ function parseKeyByObjectFormat(
   switch (objectFmt) {
     case "flat":
     case "flat-comma":
+    case "flat-space":
+    case "flat-pipe":
       return key.length > 0 ? [{ type: "key", name: key }] : [];
 
     case "brackets":
