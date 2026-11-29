@@ -50,7 +50,7 @@ function decodeHeader(value: string | null): string {
  */
 export async function withSteady<T>(
   spec: Record<string, unknown>,
-  use: (session: Session) => Promise<T>,
+  use: (session: Session) => T | Promise<T>,
 ): Promise<T> {
   const parsed = await parseSpec(JSON.stringify(spec), { format: "json" });
   const analysis = analyzeSpec(parsed.spec, {

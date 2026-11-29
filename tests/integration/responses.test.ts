@@ -198,7 +198,7 @@ Deno.test("an extension under responses is not a response: no checks inside it",
       "x-meta": { description: "d", content: { "": { schema: {} } } },
       "200": named("ok"),
     }),
-    async (s) => {
+    (s) => {
       assertEquals(s.startupCodes, []);
     },
   );
