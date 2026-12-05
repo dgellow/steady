@@ -1,5 +1,70 @@
 # Changelog
 
+## 0.24.0
+
+### Features
+
+- write XML response bodies as the OpenAPI XML Object describes
+- report a parameter style OpenAPI does not define for its location
+
+### Bug Fixes
+
+- group top issues by endpoint template, code and request location
+- -r sees saves by rename, reloads once per save, and says what the summary\
+  covers
+- the generator applies $ref, allOf, oneOf and anyOf beside the other keywords
+- an unreadable body is reported once, and a non-JSON part is never a string
+- a response declared without content is sent without a body
+- never send "[object Object]": write a body in its media type, prefer one\
+  Steady can write
+- derive exit codes from diagnostics, as docs/diagnostics-spec.md 6.4 defines\
+  them
+- read X-Steady-* overrides once per request and name a value Steady cannot use
+- read the command line once, and stop on an unknown flag or a bad value
+- generated values satisfy dependentRequired, contains and minItems
+- a schema's maxLength and maxItems bound a generated size, they are not its\
+  target
+- map discriminator values to schemas as OpenAPI defines
+- attribute the allOf + additionalProperties pitfall to the spec
+- validate contains, dependentRequired, propertyNames and unevaluated*
+- resolve $ref as a URI reference: $anchor, $id and base URIs
+- a fragment pointer encodes %, so formatting and parsing are inverses
+- bound the diagnostic headers, so HTTP clients can read the response
+- a value whose type no oneOf/anyOf variant accepts is an SDK issue
+- read path parameters in label and matrix style, and split before decoding
+- read paths in one place: a referenced Path Item is served, an extension is no\
+  path
+- a stream holds what the spec describes and nothing else
+- generated dates depend on the seed, not on the clock
+- ignore the header declarations OpenAPI says SHALL be ignored
+- read response keys in one place, and answer with what the spec declares
+- compare enum and const values as JSON values, in one place
+- find references through the OpenAPI model, resolve them in one place
+
+### Code Refactoring
+
+- define HTTP_METHODS once, beside PathItemObject
+- one list of the operation fields of a Path Item, in @steady/openapi
+- the response generator no longer tracks a position it never reads
+- the OpenAPI objects as a table, one traversal of the document
+- one table of schema keywords, one schema traversal
+
+### Documentation
+
+- exit code 2 and where the exit codes are implemented
+- steady explain E1004 covers references into another document
+- point CLAUDE.md and the steady-dev skill at the Linear documents
+
+### Tests
+
+- the auto-reload test asks for the text summary it reads
+- leak sanitizers on in every test; tests assert what they are named after
+- the last test of responses.test.ts passes lint
+
+### Chores
+
+- leave the generated CHANGELOG.md out of deno fmt
+
 ## 0.23.0
 
 ### Features
