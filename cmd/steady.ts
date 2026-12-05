@@ -16,6 +16,9 @@ import {
 } from "../src/logging/format-diagnostic.ts";
 import { PipelineTimer } from "../src/timing.ts";
 import { readCommandLine, type ServeOptions } from "../src/cli/args.ts";
+import { fileChanges } from "../src/cli/watch.ts";
+import type { EarlierServers } from "../src/logging/mod.ts";
+import type { MockServer } from "../src/server/mod.ts";
 import {
   EXIT_CODE,
   type FailCriteria,
@@ -157,7 +160,8 @@ export async function main(): Promise<void> {
 async function startServer(
   specPath: string,
   options: ServerOptions,
-): Promise<{ start: () => Promise<number>; stop: () => Promise<void> }> {
+  earlier?: EarlierServers,
+): Promise<MockServer> {
   // Lazy import to avoid loading server code for validate command
   const { MockServer } = await import("../src/server/mod.ts");
 
@@ -216,6 +220,7 @@ async function startServer(
     specPath,
     failOnAmbiguous: options.failOnAmbiguous,
     failOnWarnings: options.failOnWarnings,
+    ...(earlier === undefined ? {} : { earlier }),
   };
 
   // Create and start server
@@ -226,14 +231,20 @@ async function startServer(
   return server;
 }
 
+/**
+ * Serve the spec, and serve it again after each change of the file
+ * (`fileChanges`: a save in place or by rename). Each version of the spec
+ * gets a new server. The shutdown summary and the exit code cover the
+ * requests of the server running at the end, the only ones checked
+ * against the spec as it is; the summary says how many came before.
+ */
 async function startWithWatch(
   specPath: string,
   options: ServerOptions,
 ) {
   const useColor = options.color;
-  let server:
-    | { start: () => Promise<number>; stop: () => Promise<void> }
-    | null = null;
+  let server: MockServer | null = null;
+  const earlier: EarlierServers = { reloads: 0, requests: 0 };
 
   // Initial start. Fatal spec errors exit immediately
   try {
@@ -252,51 +263,49 @@ async function startWithWatch(
     }
   }
 
-  // Watch for changes
-  const watcher = Deno.watchFs(specPath);
-  for await (const event of watcher) {
-    if (event.kind === "modify") {
-      console.log(
-        `\n${
-          colorize("Detected change", colors.bold, useColor)
-        } - restarting server...\n`,
-      );
+  for await (const _ of fileChanges(specPath)) {
+    console.log(
+      `\n${
+        colorize("Detected change", colors.bold, useColor)
+      } - restarting server...\n`,
+    );
 
-      // Stop existing server and wait for it to fully shut down
-      if (server) {
-        await server.stop();
-      }
+    // Stop existing server and wait for it to fully shut down
+    if (server) {
+      earlier.requests += server.requestsAnswered;
+      await server.stop();
+    }
+    earlier.reloads++;
 
-      // Restart
-      try {
-        server = await startServer(specPath, options);
-      } catch (error) {
-        server = null;
-        if (error instanceof FatalSpecError) {
-          console.error(formatDiagnostics(error.diagnostics, useColor));
-          console.error();
-          console.error(
-            formatDiagnosticSummary(error.diagnostics, useColor),
-          );
-          console.error(formatExplainHint(error.diagnostics, useColor));
-          console.error();
-          console.error(
-            "Steady cannot load this spec. Fix the error and retry.",
-          );
-        } else if (error instanceof SteadyError) {
-          console.error(error.format());
-        } else {
-          console.error(
-            colorize("ERROR:", colors.bold + colors.red, useColor) + " " +
-              (error instanceof Error ? error.message : String(error)),
-          );
-        }
+    // Restart
+    try {
+      server = await startServer(specPath, options, { ...earlier });
+    } catch (error) {
+      server = null;
+      if (error instanceof FatalSpecError) {
+        console.error(formatDiagnostics(error.diagnostics, useColor));
+        console.error();
         console.error(
-          `\n${
-            colorize("Server not restarted", colors.bold, useColor)
-          } - fix the error and save again\n`,
+          formatDiagnosticSummary(error.diagnostics, useColor),
+        );
+        console.error(formatExplainHint(error.diagnostics, useColor));
+        console.error();
+        console.error(
+          "Steady cannot load this spec. Fix the error and retry.",
+        );
+      } else if (error instanceof SteadyError) {
+        console.error(error.format());
+      } else {
+        console.error(
+          colorize("ERROR:", colors.bold + colors.red, useColor) + " " +
+            (error instanceof Error ? error.message : String(error)),
         );
       }
+      console.error(
+        `\n${
+          colorize("Server not restarted", colors.bold, useColor)
+        } - fix the error and save again\n`,
+      );
     }
   }
 }
@@ -414,7 +423,7 @@ Arguments:
 Options:
   -p, --port <port>        Override server port (default: from spec or 3000)
   --host <host>            Bind to specific host (default: localhost)
-  -r, --auto-reload        Auto-reload on spec file changes
+  -r, --auto-reload        Restart on spec file changes, saved in place or by rename
   --log-level <level>      Set logging detail: summary|details|full (default: summary)
   --log-format <format>    Output format: text|json|ci (default: text, auto-detects CI)
   --log-bodies             Show request/response bodies in summary mode
@@ -435,6 +444,8 @@ Exit codes:
   3  Steady failed: the spec cannot be loaded, or a request got an internal
      error. A response the spec defines with status 400 or more is not a
      failure.
+With -r, the exit code and the summary cover the requests since the last
+reload: earlier ones were checked against an earlier version of the spec.
 
 Validator Options:
   --validator-query-array-format=<format>

@@ -7,7 +7,7 @@
  * Summary-first shutdown with pass/fail verdict.
  */
 
-import { BaseLogger } from "./logger.ts";
+import { BaseLogger, describeEarlierServers } from "./logger.ts";
 import type {
   LoggerOptions,
   RequestEvent,
@@ -81,6 +81,9 @@ export class CILogger extends BaseLogger {
         (session.validityRate * 100).toFixed(0)
       }%`,
     );
+    if (session.earlier) {
+      console.log(`STEADY: ${describeEarlierServers(session.earlier)}`);
+    }
 
     if (coverage) {
       console.log(

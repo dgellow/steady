@@ -4,7 +4,7 @@
 
 import { assertEquals } from "@std/assert";
 import { TextLogger } from "./text-logger.ts";
-import type { RequestEvent } from "./types.ts";
+import type { EarlierServers, RequestEvent } from "./types.ts";
 import type { Diagnostic } from "../diagnostic.ts";
 
 function makeDiagnostic(overrides: Partial<Diagnostic> = {}): Diagnostic {
@@ -380,4 +380,52 @@ Deno.test("TextLogger: bodies shown in full mode regardless of logBodies", () =>
   } finally {
     console.log = originalLog;
   }
+});
+
+/** The lines `logger.shutdown` prints for a session, with or without reloads. */
+function shutdownLines(earlier?: EarlierServers): string[] {
+  const lines: string[] = [];
+  const originalLog = console.log;
+  console.log = (...args: unknown[]) => {
+    lines.push(args.map(String).join(" "));
+  };
+  try {
+    new TextLogger({ level: "summary", color: false }).shutdown({
+      id: "s",
+      timestamp: new Date(),
+      type: "shutdown",
+      session: {
+        duration: 10,
+        requestCount: 2,
+        failedCount: 0,
+        validityRate: 1,
+        exitCode: 0,
+        categoryBreakdown: {},
+        ...(earlier === undefined ? {} : { earlier }),
+      },
+      topIssues: [],
+    });
+  } finally {
+    console.log = originalLog;
+  }
+  return lines;
+}
+
+Deno.test("TextLogger: after reloads the summary says what it covers", () => {
+  const lines = shutdownLines({ reloads: 2, requests: 7 });
+  const session = lines.findIndex((l) => l.startsWith("Session: 2 requests"));
+  assertEquals(
+    lines[session + 1],
+    "After 2 reloads: this summary and the exit code cover the requests since the last one. 7 earlier requests were checked against earlier versions of the spec.",
+  );
+  assertEquals(
+    shutdownLines({ reloads: 1, requests: 1 }).some((l) =>
+      l.startsWith("After 1 reload: ") &&
+      l.endsWith(
+        "1 earlier request was checked against earlier versions of the spec.",
+      )
+    ),
+    true,
+  );
+  assertEquals(shutdownLines().some((l) => l.startsWith("After ")), false);
 });

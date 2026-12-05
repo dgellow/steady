@@ -3,12 +3,27 @@
  */
 
 import type {
+  EarlierServers,
   LoggerOptions,
   LogLevel,
   RequestEvent,
   ShutdownEvent,
   StartupEvent,
 } from "./types.ts";
+
+/**
+ * The line a summary carries after a reload: what it covers, and what it
+ * leaves out.
+ */
+export function describeEarlierServers(earlier: EarlierServers): string {
+  const reloads = earlier.reloads === 1
+    ? "1 reload"
+    : `${earlier.reloads} reloads`;
+  const requests = earlier.requests === 1
+    ? "1 earlier request was"
+    : `${earlier.requests} earlier requests were`;
+  return `After ${reloads}: this summary and the exit code cover the requests since the last one. ${requests} checked against earlier versions of the spec.`;
+}
 
 /**
  * Logger interface that all implementations must satisfy

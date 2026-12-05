@@ -89,6 +89,19 @@ export interface TopIssue {
 /**
  * Server shutdown event with session summary
  */
+/**
+ * With --auto-reload, the servers that ran before the one shutting down:
+ * one per version of the spec. Their requests were checked against an
+ * earlier version of the spec; the summary and the exit code do not
+ * count them.
+ */
+export interface EarlierServers {
+  /** How often the spec was reloaded before this server started. */
+  reloads: number;
+  /** The requests the earlier servers answered. */
+  requests: number;
+}
+
 export interface ShutdownEvent extends LogEvent {
   type: "shutdown";
 
@@ -101,6 +114,8 @@ export interface ShutdownEvent extends LogEvent {
     /** The exit code of the session (`src/exit-code.ts`). */
     exitCode: number;
     categoryBreakdown: Partial<Record<IssueCategory, number>>;
+    /** Absent unless the spec was reloaded (--auto-reload). */
+    earlier?: EarlierServers;
   };
 
   topIssues: TopIssue[];

@@ -132,6 +132,11 @@ export class MockServer {
     // Note: route compilation happens in Router constructor above
   }
 
+  /** The requests this server has answered. */
+  get requestsAnswered(): number {
+    return this.requestCount;
+  }
+
   /** The port the server is actually listening on (set after start()). */
   get port(): number {
     return this._port;
@@ -195,6 +200,7 @@ export class MockServer {
         this.startTime,
         this.requestCount,
         exitCode,
+        this.config.earlier,
       );
       this.stop();
       Deno.exit(exitCode);

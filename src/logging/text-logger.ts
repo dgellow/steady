@@ -6,7 +6,7 @@
  * It does not contain diagnostic formatting logic itself.
  */
 
-import { BaseLogger } from "./logger.ts";
+import { BaseLogger, describeEarlierServers } from "./logger.ts";
 import {
   attributionColor,
   attributionLabel,
@@ -338,6 +338,7 @@ export class TextLogger extends BaseLogger {
     console.log(
       `Session: ${session.requestCount} requests (${validPct}% structurally valid)`,
     );
+    if (session.earlier) console.log(describeEarlierServers(session.earlier));
 
     const categoryEntries = Object.entries(session.categoryBreakdown)
       .filter(([_, count]) => count > 0);

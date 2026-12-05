@@ -281,3 +281,30 @@ Deno.test("CILogger", async (t) => {
     );
   });
 });
+
+Deno.test("CILogger: after reloads the summary says what it covers", () => {
+  const lines = captureLog(() =>
+    new CILogger().shutdown({
+      id: "s",
+      timestamp: new Date(),
+      type: "shutdown",
+      session: {
+        duration: 10,
+        requestCount: 2,
+        failedCount: 0,
+        validityRate: 1,
+        exitCode: 0,
+        categoryBreakdown: {},
+        earlier: { reloads: 3, requests: 5 },
+      },
+      topIssues: [],
+    })
+  );
+  assertEquals(
+    lines.includes(
+      "STEADY: After 3 reloads: this summary and the exit code cover the requests since the last one. 5 earlier requests were checked against earlier versions of the spec.",
+    ),
+    true,
+    lines.join("\n"),
+  );
+});

@@ -1,7 +1,7 @@
 // Internal types for Steady (non-OpenAPI types)
 
 import type { Diagnostic, IssueCategory } from "./diagnostic.ts";
-import type { LogLevel } from "./logging/mod.ts";
+import type { EarlierServers, LogLevel } from "./logging/mod.ts";
 import type {
   ConcreteArrayFormat,
   ConcreteObjectFormat,
@@ -237,6 +237,11 @@ export interface ServerConfig {
   failOnWarnings?: boolean;
   /** Unix socket path. When set, the server listens on a unix socket instead of TCP. */
   socketPath?: string;
+  /**
+   * With --auto-reload, the servers this one replaced. Its summary and
+   * exit code cover its own requests, and say so.
+   */
+  earlier?: EarlierServers;
 }
 
 // Validation types

@@ -12,7 +12,12 @@ export { JsonLogger } from "./json-logger.ts";
 export { CILogger } from "./ci-logger.ts";
 
 // Types
-export type { RequestEvent, ShutdownEvent, StartupEvent } from "./types.ts";
+export type {
+  EarlierServers,
+  RequestEvent,
+  ShutdownEvent,
+  StartupEvent,
+} from "./types.ts";
 
 // Formatting utilities
 export {
