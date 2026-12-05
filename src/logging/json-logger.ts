@@ -117,6 +117,7 @@ export class JsonLogger extends BaseLogger {
         code: i.code,
         method: i.method,
         path: i.path,
+        location: i.location,
         message: i.message,
         count: i.count,
         category: i.category,

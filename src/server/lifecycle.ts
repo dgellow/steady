@@ -84,6 +84,7 @@ export function logShutdown(
   const topIssues = collector.getTopIssues().map((issue) => ({
     code: issue.code,
     path: issue.path,
+    location: issue.location,
     method: issue.method.toUpperCase(),
     message: issue.example.message,
     count: issue.count,

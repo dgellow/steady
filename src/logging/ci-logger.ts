@@ -107,7 +107,7 @@ export class CILogger extends BaseLogger {
       for (const issue of topIssues) {
         const level = issue.category === "sdk-issue" ? "error" : "warning";
         console.log(
-          `::${level}::STEADY ${issue.code} [${issue.category}] ${issue.method} ${issue.path}: ${issue.message} (x${issue.count})`,
+          `::${level}::STEADY ${issue.code} [${issue.category}] ${issue.method} ${issue.path} ${issue.location}: ${issue.message} (x${issue.count})`,
         );
       }
     }

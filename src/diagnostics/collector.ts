@@ -17,6 +17,19 @@ interface RuntimeEntry {
 /**
  * Session statistics
  */
+/** Diagnostics of one code at one request location of one endpoint. */
+export interface TopIssueGroup {
+  code: string;
+  /** Where in the request, as diagnostics name it (`body.email`, `query.limit`). */
+  location: string;
+  count: number;
+  /** The first of the group. */
+  example: Diagnostic;
+  method: string;
+  /** The path template of the endpoint; the path itself when none matched. */
+  path: string;
+}
+
 export interface SessionStats {
   /** Total requests handled */
   requestCount: number;
@@ -102,49 +115,39 @@ export class DiagnosticCollector {
   }
 
   /**
-   * Get top issues grouped by code
+   * The issues seen most often: diagnostics of the same code at the same
+   * request location of the same endpoint (method and path template) are
+   * one issue (docs/diagnostics-spec.md, section 7.2). Most frequent
+   * first; in the order first seen when as frequent.
    */
-  getTopIssues(
-    limit = 10,
-  ): Array<{
-    code: string;
-    count: number;
-    example: Diagnostic;
-    method: string;
-    path: string;
-  }> {
-    const grouped = new Map<string, RuntimeEntry[]>();
-    for (const entry of this.runtimeEntries) {
-      const existing = grouped.get(entry.diagnostic.code);
-      if (existing) {
-        existing.push(entry);
-      } else {
-        grouped.set(entry.diagnostic.code, [entry]);
+  getTopIssues(limit = 10): TopIssueGroup[] {
+    const groups = new Map<string, TopIssueGroup>();
+    for (const { diagnostic, method, path } of this.runtimeEntries) {
+      const key = JSON.stringify([
+        method,
+        path,
+        diagnostic.code,
+        diagnostic.requestPath,
+      ]);
+      const group = groups.get(key);
+      if (group) {
+        group.count++;
+        continue;
       }
+      groups.set(key, {
+        code: diagnostic.code,
+        location: diagnostic.requestPath,
+        count: 1,
+        example: diagnostic,
+        method,
+        path,
+      });
     }
-
-    const entries: Array<{
-      code: string;
-      count: number;
-      example: Diagnostic;
-      method: string;
-      path: string;
-    }> = [];
-    for (const [code, runtimeEntries] of grouped) {
-      const first = runtimeEntries[0];
-      if (first) {
-        entries.push({
-          code,
-          count: runtimeEntries.length,
-          example: first.diagnostic,
-          method: first.method,
-          path: first.path,
-        });
-      }
-    }
-
-    entries.sort((a, b) => b.count - a.count);
-    return entries.slice(0, limit);
+    // Array.prototype.sort is stable: as frequent stays as first seen.
+    return [...groups.values()].sort((a, b) => b.count - a.count).slice(
+      0,
+      limit,
+    );
   }
 
   /**

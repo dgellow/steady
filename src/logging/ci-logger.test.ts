@@ -152,6 +152,7 @@ Deno.test("CILogger", async (t) => {
           code: "E3007",
           method: "POST",
           path: "/users",
+          location: "body.email",
           message: "Missing required field",
           count: 3,
           category: "sdk-issue",
@@ -167,6 +168,7 @@ Deno.test("CILogger", async (t) => {
     assertEquals(annotation?.includes("E3007"), true);
     assertEquals(annotation?.includes("[sdk-issue]"), true);
     assertEquals(annotation?.includes("x3"), true);
+    assertEquals(annotation?.includes("POST /users body.email:"), true);
   });
 
   await t.step("shutdown logs PASSED when no sdk-issue", () => {

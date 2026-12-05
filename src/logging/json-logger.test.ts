@@ -143,6 +143,7 @@ Deno.test("JsonLogger", async (t) => {
           code: "E3007",
           method: "POST",
           path: "/users",
+          location: "body.email",
           message: "Missing required field",
           count: 3,
           category: "sdk-issue",

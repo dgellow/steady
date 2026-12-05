@@ -456,10 +456,12 @@ export class MockServer {
       const hasSdkIssues = allDiagnostics.some(
         (d) => d.category === "sdk-issue",
       );
+      // By the endpoint's path template: the issues of /users/1 and
+      // /users/2 are one (docs/diagnostics-spec.md, section 7.2).
       this.collector.addRuntimeDiagnostics(
         allDiagnostics,
         method,
-        path,
+        pathPattern,
         !hasSdkIssues,
       );
 
