@@ -1,6 +1,7 @@
 import type { ServerConfig } from "../types.ts";
 import type { Logger } from "../logging/logger.ts";
 import type {
+  EarlierServers,
   RequestEvent,
   ShutdownEvent,
   StartupEvent,
@@ -76,6 +77,7 @@ export function logShutdown(
   startTime: Date,
   requestCount: number,
   exitCode: number,
+  earlier?: EarlierServers,
 ): void {
   const duration = Date.now() - startTime.getTime();
 
@@ -105,6 +107,7 @@ export function logShutdown(
       validityRate,
       exitCode,
       categoryBreakdown: collector.getCategoryBreakdown(),
+      ...(earlier === undefined ? {} : { earlier }),
     },
     topIssues,
     coverage: collector.getCoverage(),

@@ -57,7 +57,7 @@ Commands:
 Options:
   -p, --port <port>        Override server port (default: from spec or 3000)
   --host <host>            Bind to specific host (default: localhost)
-  -r, --auto-reload        Restart on spec file changes
+  -r, --auto-reload        Restart on spec file changes, saved in place or by rename
   --log-level <level>      summary | details | full (default: summary)
   --log-format <format>    text | json | ci (default: text, ci when CI=true)
   --log-bodies             Show request/response bodies in summary mode
@@ -101,6 +101,8 @@ Exit codes:
   3  Steady failed: the spec cannot be loaded, or a request got an internal
      error. A response the spec defines with status 400 or more is not a
      failure.
+With -r, the exit code and the summary cover the requests since the last
+reload: earlier ones were checked against an earlier version of the spec.
 
 steady validate exits 0 when the spec has no diagnostic of severity error, 1
 when it has one (with --fail-on-warnings also a warning), 3 when it cannot be
