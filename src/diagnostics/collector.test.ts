@@ -1,5 +1,7 @@
 import { assertEquals } from "@std/assert";
 import { DiagnosticCollector } from "./collector.ts";
+import type { Diagnostic } from "../diagnostic.ts";
+import type { ECode } from "../codes/registry.ts";
 
 Deno.test("getCoverage returns untested endpoints", () => {
   const collector = new DiagnosticCollector();
@@ -104,4 +106,44 @@ Deno.test("resetRuntime clears all runtime state", () => {
   assertEquals(collector.getStats().requestCount, 0);
   // allEndpoints should NOT be cleared (it's startup data)
   assertEquals(collector.getCoverage().total, 2);
+});
+
+Deno.test("getTopIssues groups by endpoint, code and request location", () => {
+  // docs/diagnostics-spec.md 7.2: the same issue in different requests is
+  // one group; the same code at another location or endpoint is another.
+  const diagnostic = (code: ECode, requestPath: string): Diagnostic => ({
+    code,
+    severity: "error",
+    category: "sdk-issue",
+    requestPath,
+    specPointer: "",
+    message: `${code} at ${requestPath}`,
+    attribution: { confidence: 1, reasoning: [] },
+  });
+  const collector = new DiagnosticCollector();
+  const add = (method: string, path: string, d: Diagnostic) =>
+    collector.addRuntimeDiagnostics([d], method, path, false);
+  add("GET", "/users/{id}", diagnostic("E3003", "query.limit"));
+  add("GET", "/users/{id}", diagnostic("E3003", "query.limit"));
+  add("GET", "/users/{id}", diagnostic("E3003", "query.limit"));
+  add("GET", "/users/{id}", diagnostic("E3003", "query.offset"));
+  add("POST", "/users", diagnostic("E3003", "query.limit"));
+  add("POST", "/users", diagnostic("E3008", "body.name"));
+  add("POST", "/users", diagnostic("E3008", "body.name"));
+
+  assertEquals(
+    collector.getTopIssues().map((issue) => [
+      issue.method,
+      issue.path,
+      issue.code,
+      issue.location,
+      issue.count,
+    ]),
+    [
+      ["GET", "/users/{id}", "E3003", "query.limit", 3],
+      ["POST", "/users", "E3008", "body.name", 2],
+      ["GET", "/users/{id}", "E3003", "query.offset", 1],
+      ["POST", "/users", "E3003", "query.limit", 1],
+    ],
+  );
 });

@@ -417,7 +417,7 @@ export class TextLogger extends BaseLogger {
           this.useColor,
         );
         console.log(
-          `  ${issue.method} ${issue.path} - ${issue.message} (${issue.count}\u00D7) ${attr}`,
+          `  ${issue.method} ${issue.path} ${issue.location} - ${issue.message} (${issue.count}\u00D7) ${attr}`,
         );
       }
     }

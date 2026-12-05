@@ -78,7 +78,10 @@ export interface StartupEvent extends LogEvent {
  */
 export interface TopIssue {
   code: string;
+  /** The path template of the endpoint; the path when none matched. */
   path: string;
+  /** Where in the request (`body.email`, `query.limit`). */
+  location: string;
   method: string;
   message: string;
   count: number;
