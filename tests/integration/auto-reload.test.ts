@@ -63,6 +63,10 @@ Deno.test("-r: a save by rename and a later edit are served; the summary covers 
       "-r",
       "-q",
       "--no-color",
+      // The text summary, also where the CLI detects CI and would print
+      // the CI format.
+      "--log-format",
+      "text",
       "--port",
       String(port),
       path,
